@@ -5,7 +5,7 @@
 Interview practice platform: a curated question bank, timed mock interviews, and rubric-based AI
 feedback that tracks your weak areas over time.
 
-> Status: early development (data model, Google sign-in, the question bank, timed practice sessions, rubric feedback, history, and end-to-end and accessibility tests are in). See [ROADMAP.md](ROADMAP.md) for what is built and what is next.
+> Status: feature-complete for v1 (question bank, Google sign-in and a no-account demo, timed practice sessions, rubric feedback, history, E2E and accessibility tests, Postgres and Vercel deployment). See [ROADMAP.md](ROADMAP.md) for what is built and what is next.
 
 ## Why
 
@@ -27,18 +27,20 @@ scored on the same dimensions an interviewer uses, and see which dimensions keep
                     Postgres prod)          OAuth)               fetch, or offline heuristic
 ```
 
-All three integrations below the app are in place; Postgres for production arrives with roadmap item 9.
+SQLite keeps a fresh clone at zero setup; production runs the same schema on Postgres (see
+[Production](#production-postgres-on-vercel)).
 
 | Concern       | Choice                                                       |
 | ------------- | ------------------------------------------------------------ |
 | Framework     | Next.js 15 App Router, React 19, TypeScript (strict)         |
 | Styling       | Tailwind CSS v4 with CSS-variable design tokens              |
 | Config        | `zod`-validated environment (`src/lib/env.ts`)               |
-| Data          | Prisma 7 (driver adapters, no query engine), SQLite in dev   |
+| Data          | Prisma 7 (driver adapters), SQLite in dev, Postgres in prod  |
 | Auth          | NextAuth v4, Google OAuth, encrypted JWT session cookies     |
 | Testing       | Vitest + Testing Library (jsdom), Playwright + axe-core E2E  |
 | Quality gates | ESLint (`next/core-web-vitals`, `next/typescript`), Prettier |
-| CI            | GitHub Actions: lint → format → types → test → build; E2E    |
+| CI            | GitHub Actions: lint → types → test → build; Postgres; E2E   |
+| Hosting       | Vercel (`vercel.json`), daily Vercel Cron for demo cleanup   |
 
 ## Getting started
 
@@ -53,6 +55,9 @@ npm run dev                  # http://localhost:3000
 ```
 
 Health check: `curl localhost:3000/api/health`.
+
+To click around without setting up Google, put `DEMO_MODE=true` and a `NEXTAUTH_SECRET` in
+`.env.local`: `/signin` then offers "Try the demo" (see [Demo mode](#demo-mode)).
 
 ### Enabling Google sign-in
 
@@ -69,23 +74,25 @@ secret) at startup rather than at the first sign-in.
 
 ## Scripts
 
-| Script                   | What it does                                         |
-| ------------------------ | ---------------------------------------------------- |
-| `npm run dev`            | Dev server                                           |
-| `npm run build`          | Production build                                     |
-| `npm run lint`           | ESLint                                               |
-| `npm run format[:check]` | Prettier (write / verify)                            |
-| `npm run typecheck`      | `tsc --noEmit`                                       |
-| `npm test`               | Unit tests (`npm run test:coverage` for v8 coverage) |
-| `npm run check`          | Everything CI runs except the build and E2E          |
-| `npm run e2e`            | Playwright end-to-end + accessibility suite          |
-| `npm run e2e:prepare`    | Rebuild the E2E database (the suite runs it itself)  |
-| `npm run e2e:report`     | Open the last E2E HTML report                        |
-| `npm run db:migrate`     | Create a migration after editing the Prisma schema   |
-| `npm run db:deploy`      | Apply committed migrations                           |
-| `npm run db:seed`        | Upsert the question bank                             |
-| `npm run db:reset`       | Drop, re-migrate and re-seed the dev database        |
-| `npm run db:studio`      | Browse data in Prisma Studio                         |
+| Script                     | What it does                                          |
+| -------------------------- | ----------------------------------------------------- |
+| `npm run dev`              | Dev server                                            |
+| `npm run build`            | Production build                                      |
+| `npm run lint`             | ESLint                                                |
+| `npm run format[:check]`   | Prettier (write / verify)                             |
+| `npm run typecheck`        | `tsc --noEmit`                                        |
+| `npm test`                 | Unit tests (`npm run test:coverage` for v8 coverage)  |
+| `npm run check`            | Everything CI runs except the build and E2E           |
+| `npm run e2e`              | Playwright end-to-end + accessibility suite           |
+| `npm run e2e:prepare`      | Rebuild the E2E database (the suite runs it itself)   |
+| `npm run e2e:report`       | Open the last E2E HTML report                         |
+| `npm run db:migrate`       | Create a migration after editing the Prisma schema    |
+| `npm run db:deploy`        | Apply committed migrations                            |
+| `npm run db:seed`          | Upsert the question bank                              |
+| `npm run db:reset`         | Drop, re-migrate and re-seed the dev database         |
+| `npm run db:studio`        | Browse data in Prisma Studio                          |
+| `npm run db:sync-postgres` | Regenerate `prisma/postgres/schema.prisma`            |
+| `npm run vercel-build`     | Vercel's build: generate, migrate, seed, `next build` |
 
 ## Data model
 
@@ -245,8 +252,9 @@ Trade-offs worth discussing:
 - **Racing duplicate requests can both pay for a model call** even though only one result is
   stored. A short-lived "evaluating" lease per answer would prevent that; for one user clicking a
   button, the unique constraint is enough.
-- **Regenerate is not rate-limited** yet. With a paid provider, a per-user budget belongs in front
-  of it before a public launch (roadmap item 9).
+- **Regenerate is not rate-limited** for signed-in users yet. Demo accounts, which anyone can
+  create, never reach the paid model (see [Demo mode](#demo-mode)); real users still want a
+  per-user budget before a large public launch.
 - **Scores from different evaluators aren't comparable.** The evaluator id and rubric version are
   stored with every row, and `/history` can narrow progress to one evaluator.
 
@@ -397,6 +405,131 @@ with the number always printed, and a table alternative for the score chart. Not
 screen-reader walkthrough with NVDA/VoiceOver, and reduced-motion handling (there is no
 animation yet).
 
+## Production: Postgres on Vercel
+
+Development and the default test run use SQLite, so a fresh clone needs no database server.
+Production runs on Postgres. Both run the same Prisma models.
+
+```
+ prisma/schema.prisma ── npm run db:sync-postgres ──▶ prisma/postgres/schema.prisma   (generated)
+ (canonical, SQLite)                                   identical models, postgresql provider
+        │                                                        │
+ prisma/migrations/ (SQLite)                        prisma/postgres/migrations/ (Postgres)
+        │                                                        │
+        └──────────── prisma.config.ts picks one by the DATABASE_URL scheme ─────────┘
+                       file:… → SQLite        postgres://… → Postgres
+                                       │
+              src/lib/db.ts: better-sqlite3 adapter │ pg adapter (pool of 5 per instance)
+```
+
+- **The URL picks the provider.** `prisma.config.ts` reads `DATABASE_URL` (or `DIRECT_URL`) and
+  points every Prisma CLI command at the matching schema and migrations. So `prisma generate`
+  builds a client for the database this environment actually uses, and `migrate deploy`
+  applies that provider's migrations. `src/lib/db.ts` picks the driver adapter the same way. A
+  client generated for the other provider fails at startup with the command that fixes it.
+- **One source of truth, checked.** The Postgres schema is generated from the SQLite one (only
+  the datasource differs). A unit test and a CI step fail if it is stale. Each migration
+  directory is then checked against its own schema with `prisma migrate diff --exit-code`, so
+  the two SQL histories can't drift apart from the models or from each other.
+- **The whole suite runs on both.** The CI `postgres` job runs every unit test against a real
+  Postgres 16, with each test database in its own schema (`TEST_DATABASE_URL`, see
+  `src/test/db.ts`). That found a real bug SQLite hides: two concurrent first sign-ins raced
+  Prisma's read-then-write `upsert`, and one failed on the unique email. SQLite serializes
+  writers, so it can't happen there. The user store now retries once on a unique violation.
+- **Pooling for serverless.** Every warm function instance holds its own pool, so the pool is
+  small (5). Point `DATABASE_URL` at a pooler (Neon's or Supabase's pooled endpoint,
+  PgBouncer) and `DIRECT_URL` at the direct endpoint. The CLI prefers `DIRECT_URL` because
+  migrations take advisory locks, which transaction-mode poolers don't support.
+- **Guard rails.** Env validation rejects unknown URL schemes (without echoing the URL, which
+  usually holds a password), `DIRECT_URL` without Postgres, and SQLite on Vercel, where the
+  filesystem is read-only and per instance.
+
+### Deploying to Vercel
+
+1. Create a Postgres database (Neon via the Vercel Marketplace works; any Postgres 14+ does).
+2. Import the repo in Vercel and set the environment variables: `DATABASE_URL` (pooled),
+   `DIRECT_URL` (direct), `NEXTAUTH_SECRET`, `CRON_SECRET`, and `DEMO_MODE=true` and/or the
+   Google pair. In Google Cloud Console, add
+   `https://<your-domain>/api/auth/callback/google` as a redirect URI.
+3. Deploy. `vercel.json` runs `npm run vercel-build`: `prisma generate`, `prisma migrate
+deploy`, `prisma db seed` (idempotent upserts), then `next build`. It also schedules the
+   daily demo cleanup.
+
+Other production settings: baseline security headers on every response (`next.config.ts`:
+no framing, `nosniff`, a strict referrer policy, camera/mic/location off). NextAuth trusts
+Vercel's forwarded host, so `NEXTAUTH_URL` can be left unset on Vercel.
+
+Trade-offs worth discussing:
+
+- **Two migration histories.** A schema change needs a migration in each directory. Generate
+  the Postgres one with `prisma migrate diff --from-config-datasource --to-schema
+prisma/postgres/schema.prisma --script` against a Postgres database; CI catches a missing
+  or wrong one. The alternative, Postgres everywhere (Docker in dev and tests), removes the
+  duplication but costs every contributor a database server and makes the suite slower.
+  Keeping SQLite for the inner loop and running the full suite on Postgres in CI gets most of
+  both.
+- **Migrating during the build.** Simple, and a failed migration fails the deploy before any
+  traffic moves. The catch: Vercel also builds previews. A preview that shares the production
+  `DATABASE_URL` would apply a PR's migration to production before it merges, so preview
+  deployments need their own database (Neon branches per preview do this). Migrations also
+  need to stay backward compatible (expand, then contract), because the old deployment keeps
+  serving while the new one builds.
+- **Collation.** Lists sort by title then slug. SQLite compares bytes; Postgres uses the
+  database's collation. The suite passes on both C and ICU `en-US` collations, but sorting
+  of titles that differ only in case or punctuation can differ between environments.
+- **No CSP yet.** Next.js inlines bootstrap scripts, so a meaningful Content-Security-Policy
+  needs per-request nonces from middleware. That is a separate change.
+
+## Demo mode
+
+With `DEMO_MODE=true`, `/signin` offers "Try the demo". One click creates a private,
+throwaway account and signs the visitor in. No Google account is needed, and it works on
+preview deployments, which Google OAuth can't (redirect URIs can't be wildcards).
+
+```
+ "Try the demo" ──POST──▶ NextAuth credentials provider "demo" (no fields, CSRF-checked)
+                             authorize(): purge expired demos ▶ count live ones (cap 1,000)
+                                          ▶ create User { email: demo-<uuid>@demo.lattice.invalid,
+                                                          demoExpiresAt: now + 24 h }
+                             jwt: { sub, demoExpiresAt }   ──▶ same encrypted session cookie
+ every request:  middleware + session callback treat now ≥ demoExpiresAt as signed out
+ daily:          Vercel Cron ──Bearer CRON_SECRET──▶ /api/cron/purge-demo-users
+                                                     DELETE expired demo users (cascades)
+```
+
+- **A real account, not a shared one.** Each visitor gets their own `User` row, so ownership
+  checks, history and feedback work unchanged and one visitor can never see or edit another's
+  answers. A single shared demo login would leak answers between strangers and invite
+  vandalism.
+- **No auth bypass.** Demo sign-in goes through NextAuth's normal endpoint and issues the same
+  encrypted cookie as Google, so middleware, `requireUser()` and every check run as usual.
+  The email uses the reserved `.invalid` TLD, so it can never collide with a verified Google
+  address.
+- **Expiry in two places, cleanup in two places.** The token carries `demoExpiresAt`. Edge
+  middleware and the session callback share one rule (`src/lib/auth/demo-token.ts`), so an
+  expired demo reads as signed out everywhere, with a "your demo has ended" message, even
+  before its row is purged. Rows are deleted by the daily cron, and also whenever someone
+  starts a new demo, so self-hosted deployments without a scheduler stay bounded too.
+- **Cost and abuse limits.** Demo accounts always get the offline heuristic evaluator, so the
+  demo is never a free, unauthenticated endpoint for a paid LLM. A soft cap of 1,000 live
+  demo accounts bounds database growth between purges; at the cap the visitor sees "the demo
+  is at capacity".
+- **Clearly labeled.** Signed-in pages show a banner with the time left. A demo user can open
+  `/signin` to switch to Google (demo data isn't carried over).
+
+Trade-offs worth discussing:
+
+- **The cap is soft and global.** Check-then-insert isn't atomic, so a burst can overshoot by
+  its size, and one client can use up the cap for everyone. Per-IP rate limiting (Vercel
+  Firewall rules or a Redis token bucket) is the next layer; it needs shared state that this
+  app doesn't have yet.
+- **No "keep my demo progress".** Moving a demo user's sessions to a Google account on sign-in
+  is a small transaction (re-parent the sessions, delete the demo user), but it adds an
+  account-merging path to auth, so it waits until someone asks for it.
+- **Purge is one `DELETE … WHERE demoExpiresAt <= now()`** over an index, cascading through
+  sessions, answers and feedback. At hundreds of rows a day that is instant. At much larger
+  volume it would be batched to keep transactions short.
+
 ## Project layout
 
 ```
@@ -406,14 +539,18 @@ src/
   middleware.ts   early redirect for protected routes
   components/     shared UI (auth buttons, question badges, filters, pagination, practice runner,
                   feedback panel, score trend chart)
-  lib/            framework-agnostic logic: env validation, auth rules, Prisma client, seed,
+  lib/            framework-agnostic logic: env validation, auth rules, Prisma client and
+                  provider selection, demo accounts, cron auth, seed,
                   question bank filters and read model, practice session lifecycle and timer,
                   feedback (rubric, evaluators, LLM providers, output validation), history and
                   progress (aggregation, chart geometry)
   types/          module augmentation (NextAuth session shape)
   generated/      Prisma client (generated on install, git-ignored)
-  test/           Vitest setup and a throwaway-SQLite helper for database tests
-prisma/           schema, migrations, seed entry point
+  test/           Vitest setup and a throwaway-database helper (SQLite file or Postgres schema)
+prisma/           canonical schema, SQLite migrations, seed entry point
+  postgres/       generated Postgres schema and Postgres migrations
+scripts/          sync-postgres-schema.ts
+vercel.json       Vercel build command and cron schedule
 e2e/              Playwright specs; support/ has personas, the session-cookie fixture and axe helper
 ```
 
