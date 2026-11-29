@@ -10,8 +10,8 @@ import { seedQuestionBank } from "./seed";
 
 let db: TestDatabase;
 
-beforeEach(() => {
-  db = createTestDatabase();
+beforeEach(async () => {
+  db = await createTestDatabase();
 });
 
 afterEach(async () => {

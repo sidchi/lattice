@@ -19,7 +19,7 @@ let db: TestDatabase;
 let userId: string;
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
 });
 
@@ -36,6 +36,7 @@ beforeEach(async () => {
     email: "ada@example.com",
     name: "Ada",
     image: null,
+    demoExpiresAt: null,
   });
 });
 

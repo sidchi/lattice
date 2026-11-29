@@ -34,6 +34,7 @@ describe("DashboardPage", () => {
       email: "ada@example.com",
       name: "Ada Lovelace",
       image: null,
+      demoExpiresAt: null,
     });
 
     render(await DashboardPage());
@@ -58,6 +59,7 @@ describe("DashboardPage", () => {
       email: "ada@example.com",
       name: "Ada",
       image: null,
+      demoExpiresAt: null,
     });
     render(await DashboardPage());
     expect(getProgressSummary).toHaveBeenCalledWith(expect.anything(), "user_1");
@@ -70,6 +72,7 @@ describe("DashboardPage", () => {
       email: "ada@example.com",
       name: "Ada",
       image: null,
+      demoExpiresAt: null,
     });
     vi.mocked(getProgressSummary).mockResolvedValue({
       ...emptyProgress,
@@ -106,6 +109,7 @@ describe("DashboardPage", () => {
       email: "ada@example.com",
       name: null,
       image: null,
+      demoExpiresAt: null,
     });
     render(await DashboardPage());
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Welcome, ada@example.com");

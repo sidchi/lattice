@@ -32,7 +32,7 @@ let db: TestDatabase;
 let userId: string;
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
   userId = (await db.prisma.user.create({ data: { email: "ada@example.com" } })).id;
 });
@@ -48,6 +48,7 @@ beforeEach(() => {
     email: "ada@example.com",
     name: "Ada",
     image: null,
+    demoExpiresAt: null,
   });
 });
 
@@ -120,6 +121,7 @@ describe("PracticeSessionPage", () => {
       email: "eve@example.com",
       name: null,
       image: null,
+      demoExpiresAt: null,
     });
     await expect(page(id)).rejects.toThrow("NEXT_NOT_FOUND");
     expect(notFound).toHaveBeenCalled();

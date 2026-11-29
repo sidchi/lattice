@@ -24,6 +24,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci # postinstall runs `prisma generate`
+      - name: Postgres schema is derived from the SQLite schema
+        run: npm run db:sync-postgres -- --check
       - name: Migrations match schema, seed applies
         env:
           DATABASE_URL: file:./ci.db
@@ -39,6 +41,51 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm run test:coverage
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  postgres:
+    # Production runs on Postgres. This job generates the Postgres client, applies the
+    # Postgres migrations, checks them against the schema, and runs the whole unit suite and
+    # the build against a real server. Every database test gets its own schema on it.
+    name: Postgres (migrations, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lattice
+          POSTGRES_PASSWORD: lattice
+          POSTGRES_DB: lattice
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lattice"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Set for every step, so `npm ci`'s postinstall already generates the Postgres client.
+      DATABASE_URL: postgresql://lattice:lattice@localhost:5432/lattice
+      TEST_DATABASE_URL: postgresql://lattice:lattice@localhost:5432/lattice
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Migrations match schema, seed applies (twice, to prove it is idempotent)
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/postgres/schema.prisma --exit-code
+          npx prisma db seed
+          npx prisma db seed
+      - name: Test
+        run: npm test
       - name: Build
         run: npm run build
         env:

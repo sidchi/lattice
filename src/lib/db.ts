@@ -1,31 +1,71 @@
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import { PrismaPg } from "@prisma/adapter-pg";
 
-import { PrismaClient } from "@/generated/prisma/client";
+import { Prisma, PrismaClient } from "@/generated/prisma/client";
 
+import { DEFAULT_DATABASE_URL, databaseProvider } from "./db-provider";
 import { getServerEnv } from "./env";
 
-/** Development fallback, matching prisma.config.ts and .env.example. */
-export const DEFAULT_DATABASE_URL = "file:./dev.db";
+export { DEFAULT_DATABASE_URL } from "./db-provider";
 
 /**
- * Creates a Prisma client over the better-sqlite3 driver adapter. Prisma 7 has no bundled
- * query engine; the adapter is the database driver. Exported for scripts and tests that
- * need their own client (the seed, in-memory test databases).
+ * Connections per server instance. On serverless hosts every warm instance holds its own
+ * pool, so this stays small and production points `DATABASE_URL` at a connection pooler
+ * (PgBouncer, Neon's or Supabase's pooled endpoint) that multiplexes them. See "Production"
+ * in the README.
  */
-export function createPrismaClient(url: string = DEFAULT_DATABASE_URL): PrismaClient {
-  return new PrismaClient({ adapter: new PrismaBetterSqlite3({ url }) });
+export const POSTGRES_POOL_MAX = 5;
+
+export type CreatePrismaClientOptions = {
+  /** Postgres only: the schema (namespace) queries run against. Tests use one per database. */
+  schema?: string;
+};
+
+/**
+ * Creates a Prisma client for `url`, choosing the driver adapter from its scheme:
+ * better-sqlite3 for `file:` URLs, node-postgres for `postgres://`. Prisma 7 has no bundled
+ * query engine; the adapter is the database driver.
+ *
+ * The generated client is built for one provider (`prisma generate` reads the schema that
+ * DATABASE_URL selects, see prisma.config.ts). A mismatch is rethrown with the fix, because
+ * Prisma's own message doesn't say how this project picks the provider.
+ */
+export function createPrismaClient(
+  url: string = DEFAULT_DATABASE_URL,
+  options: CreatePrismaClientOptions = {},
+): PrismaClient {
+  const provider = databaseProvider(url);
+  const adapter =
+    provider === "sqlite"
+      ? new PrismaBetterSqlite3({ url })
+      : new PrismaPg(
+          { connectionString: url, max: POSTGRES_POOL_MAX },
+          options.schema ? { schema: options.schema } : undefined,
+        );
+  try {
+    return new PrismaClient({ adapter });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientInitializationError &&
+      /not compatible/.test(error.message)
+    ) {
+      throw new Error(
+        `The generated Prisma client does not match DATABASE_URL (${provider}). Run \`npm run db:generate\` with the same DATABASE_URL the app uses.`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
 }
 
 const globalForPrisma = globalThis as typeof globalThis & { prisma?: PrismaClient };
 
 /**
- * Shared client for the app. Cached on globalThis in development so Next.js hot reloads
- * do not open a new connection on every edit.
+ * Shared client for the app: one per process, so one connection pool per server instance.
+ * Cached on globalThis rather than in a module variable so Next.js hot reloads in
+ * development, which re-evaluate this module, reuse it instead of leaking a pool per edit.
  */
 export function getPrisma(): PrismaClient {
-  if (globalForPrisma.prisma) return globalForPrisma.prisma;
-  const env = getServerEnv();
-  const client = createPrismaClient(env.DATABASE_URL);
-  if (env.NODE_ENV !== "production") globalForPrisma.prisma = client;
-  return client;
+  globalForPrisma.prisma ??= createPrismaClient(getServerEnv().DATABASE_URL);
+  return globalForPrisma.prisma;
 }

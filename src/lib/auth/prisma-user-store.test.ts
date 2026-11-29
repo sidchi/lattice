@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
 
 import { createPrismaUserStore } from "./prisma-user-store";
@@ -7,8 +8,8 @@ import { createPrismaUserStore } from "./prisma-user-store";
 describe("createPrismaUserStore", () => {
   let db: TestDatabase;
 
-  beforeEach(() => {
-    db = createTestDatabase();
+  beforeEach(async () => {
+    db = await createTestDatabase();
   });
 
   afterEach(async () => {
@@ -67,5 +68,30 @@ describe("createPrismaUserStore", () => {
 
     expect(new Set(users.map((user) => user.id)).size).toBe(1);
     expect(await db.prisma.user.count()).toBe(1);
+  });
+
+  // The race above only reproduces on Postgres (CI's postgres job); SQLite serializes writers.
+  // This pins the retry deterministically on every run.
+  it("retries once when a concurrent sign-in wins the insert", async () => {
+    const ada = { id: "user_1", email: "ada@example.com", name: null, image: null };
+    const conflict = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+      code: "P2002",
+      clientVersion: Prisma.prismaVersion.client,
+    });
+    const upsert = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValueOnce(ada);
+    const store = createPrismaUserStore({ user: { upsert } } as unknown as PrismaClient);
+
+    expect(await store.upsertFromIdentity({ email: "Ada@Example.com" })).toEqual(ada);
+    expect(upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry other errors", async () => {
+    const upsert = vi.fn().mockRejectedValue(new Error("connection reset"));
+    const store = createPrismaUserStore({ user: { upsert } } as unknown as PrismaClient);
+
+    await expect(store.upsertFromIdentity({ email: "ada@example.com" })).rejects.toThrow(
+      "connection reset",
+    );
+    expect(upsert).toHaveBeenCalledTimes(1);
   });
 });

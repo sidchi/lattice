@@ -57,24 +57,98 @@ describe("parseServerEnv", () => {
   });
 });
 
-describe("getAuthConfig", () => {
+describe("database configuration", () => {
+  const postgres = "postgresql://app:secret@db.example.com:5432/lattice";
+
+  it.each(["file:./dev.db", postgres, "postgres://app@localhost/lattice"])("accepts %s", (url) => {
+    expect(parseServerEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+  });
+
+  it("rejects an unsupported scheme without echoing the URL", () => {
+    try {
+      parseServerEnv({ DATABASE_URL: "mysql://root:hunter2@localhost/lattice" });
+      expect.unreachable();
+    } catch (error) {
+      expect(String(error)).toMatch(/DATABASE_URL: Unsupported DATABASE_URL scheme "mysql"/);
+      expect(String(error)).not.toContain("hunter2");
+    }
+  });
+
+  it("accepts DIRECT_URL only next to a Postgres DATABASE_URL", () => {
+    expect(parseServerEnv({ DATABASE_URL: postgres, DIRECT_URL: postgres }).DIRECT_URL).toBe(
+      postgres,
+    );
+    expect(() => parseServerEnv({ DIRECT_URL: postgres })).toThrow(/DIRECT_URL is for Postgres/);
+    expect(() => parseServerEnv({ DATABASE_URL: postgres, DIRECT_URL: "file:x.db" })).toThrow(
+      /DIRECT_URL is for Postgres/,
+    );
+  });
+
+  it("refuses SQLite on Vercel, including the default", () => {
+    expect(() => parseServerEnv({ VERCEL: "1" })).toThrow(/must be a Postgres URL on Vercel/);
+    expect(() => parseServerEnv({ VERCEL: "1", DATABASE_URL: "file:./dev.db" })).toThrow(
+      /must be a Postgres URL on Vercel/,
+    );
+    expect(parseServerEnv({ VERCEL: "1", DATABASE_URL: postgres }).VERCEL).toBe("1");
+  });
+});
+
+describe("demo mode and cron settings", () => {
   const secret = "s".repeat(32);
 
-  it("is null when Google OAuth is not configured", () => {
+  it.each([
+    ["true", true],
+    ["1", true],
+    ["false", false],
+    ["0", false],
+  ])("parses DEMO_MODE=%s", (raw, expected) => {
+    expect(parseServerEnv({ DEMO_MODE: raw, NEXTAUTH_SECRET: secret }).DEMO_MODE).toBe(expected);
+  });
+
+  it("rejects other DEMO_MODE values", () => {
+    expect(() => parseServerEnv({ DEMO_MODE: "yes" })).toThrow(/DEMO_MODE/);
+  });
+
+  it("requires NEXTAUTH_SECRET for demo mode", () => {
+    expect(() => parseServerEnv({ DEMO_MODE: "true" })).toThrow(
+      /NEXTAUTH_SECRET is required when DEMO_MODE is on/,
+    );
+  });
+
+  it("requires a reasonably long CRON_SECRET", () => {
+    expect(() => parseServerEnv({ CRON_SECRET: "short" })).toThrow(/CRON_SECRET/);
+    expect(parseServerEnv({ CRON_SECRET: "c".repeat(16) }).CRON_SECRET).toBe("c".repeat(16));
+  });
+});
+
+describe("getAuthConfig", () => {
+  const secret = "s".repeat(32);
+  const google = { GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret" };
+
+  it("is null when no sign-in method is configured", () => {
     expect(getAuthConfig(parseServerEnv({ NEXTAUTH_SECRET: secret }))).toBeNull();
+    expect(
+      getAuthConfig(parseServerEnv({ NEXTAUTH_SECRET: secret, DEMO_MODE: "false" })),
+    ).toBeNull();
   });
 
   it("returns the Google credentials and secret when fully configured", () => {
-    const env = parseServerEnv({
-      NEXTAUTH_SECRET: secret,
-      GOOGLE_CLIENT_ID: "client-id",
-      GOOGLE_CLIENT_SECRET: "client-secret",
-    });
+    const env = parseServerEnv({ NEXTAUTH_SECRET: secret, ...google });
     expect(getAuthConfig(env)).toEqual({
-      googleClientId: "client-id",
-      googleClientSecret: "client-secret",
       secret,
+      google: { clientId: "client-id", clientSecret: "client-secret" },
+      demo: false,
     });
+  });
+
+  it("enables sign-in with demo mode alone", () => {
+    const env = parseServerEnv({ NEXTAUTH_SECRET: secret, DEMO_MODE: "true" });
+    expect(getAuthConfig(env)).toEqual({ secret, google: null, demo: true });
+  });
+
+  it("offers both methods together", () => {
+    const env = parseServerEnv({ NEXTAUTH_SECRET: secret, DEMO_MODE: "true", ...google });
+    expect(getAuthConfig(env)).toMatchObject({ google: { clientId: "client-id" }, demo: true });
   });
 });
 

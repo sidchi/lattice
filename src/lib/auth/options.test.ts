@@ -1,11 +1,16 @@
 import type { Account, Profile, Session } from "next-auth";
 import type { JWT } from "next-auth/jwt";
-import { describe, expect, it } from "vitest";
+import type { CredentialsConfig } from "next-auth/providers/credentials";
+import { describe, expect, it, vi } from "vitest";
+
+import { type DemoAccounts, DemoCapacityError } from "@/lib/demo/accounts";
 
 import {
+  DEMO_PROVIDER_ID,
   SESSION_MAX_AGE,
   buildAuthOptions,
   createAuthCallbacks,
+  demoProvider,
   identityFromProfile,
 } from "./options";
 import { SIGN_IN_PATH } from "./paths";
@@ -31,10 +36,30 @@ function googleProfile(overrides: Record<string, unknown> = {}): Profile {
 }
 
 const config = {
-  googleClientId: "client-id",
-  googleClientSecret: "client-secret",
   secret: "s".repeat(32),
+  google: { clientId: "client-id", clientSecret: "client-secret" },
+  demo: false,
 };
+
+const NOW = Date.parse("2026-11-29T12:00:00.000Z");
+const HOUR = 60 * 60 * 1000;
+
+const demoAccount = {
+  id: "demo_1",
+  email: "demo-1@demo.lattice.invalid",
+  name: "Demo candidate",
+  expiresAt: new Date(NOW + 24 * HOUR),
+};
+
+function fakeDemo(start: DemoAccounts["start"] = async () => demoAccount): DemoAccounts {
+  return { start: vi.fn(start) };
+}
+
+const demoAccountRef = {
+  provider: DEMO_PROVIDER_ID,
+  type: "credentials",
+  providerAccountId: "demo_1",
+} satisfies Account;
 
 describe("identityFromProfile", () => {
   it("maps a verified Google profile", () => {
@@ -137,6 +162,7 @@ describe("createAuthCallbacks", () => {
       email: "ada@example.com",
       name: "Ada",
       image: null,
+      demoExpiresAt: null,
     });
   });
 
@@ -148,8 +174,97 @@ describe("createAuthCallbacks", () => {
   });
 });
 
+describe("demo sign-in callbacks", () => {
+  const demoUser = {
+    id: "demo_1",
+    email: "demo-1@demo.lattice.invalid",
+    name: "Demo candidate",
+    demoExpiresAt: NOW + 24 * HOUR,
+  };
+  const base = { expires: "2099-01-01T00:00:00.000Z", user: {} } as Session;
+  type SessionArgs = Parameters<ReturnType<typeof createAuthCallbacks>["session"]>[0];
+
+  it("signIn trusts the account our authorize just created, and nothing else", async () => {
+    const { signIn } = createAuthCallbacks(createInMemoryUserStore());
+    expect(await signIn({ user: demoUser, account: demoAccountRef })).toBe(true);
+    expect(await signIn({ user: { id: "x" }, account: demoAccountRef })).toBe(false);
+  });
+
+  it("jwt stores the demo account and its expiry without touching the user store", async () => {
+    const store = createInMemoryUserStore();
+    const { jwt } = createAuthCallbacks(store);
+    const token = await jwt({ token: {}, user: demoUser, account: demoAccountRef });
+
+    expect(token).toEqual({
+      sub: "demo_1",
+      email: "demo-1@demo.lattice.invalid",
+      name: "Demo candidate",
+      picture: null,
+      demoExpiresAt: NOW + 24 * HOUR,
+    });
+    expect(store.users.size).toBe(0);
+  });
+
+  it("jwt refuses a demo sign-in without an expiry", async () => {
+    const { jwt } = createAuthCallbacks(createInMemoryUserStore());
+    await expect(
+      jwt({ token: {}, user: { id: "demo_1" }, account: demoAccountRef }),
+    ).rejects.toThrow(/without an expiry/);
+  });
+
+  it("session exposes a live demo user with its expiry", async () => {
+    const { session } = createAuthCallbacks(createInMemoryUserStore(), { now: () => NOW });
+    const token = { sub: "demo_1", email: demoUser.email, demoExpiresAt: demoUser.demoExpiresAt };
+    const result = await session({ session: base, token } as SessionArgs);
+    expect(result.user).toMatchObject({ id: "demo_1", demoExpiresAt: NOW + 24 * HOUR });
+  });
+
+  it("session reads as signed out once the demo has expired", async () => {
+    const { session } = createAuthCallbacks(createInMemoryUserStore(), {
+      now: () => NOW + 24 * HOUR,
+    });
+    const token = { sub: "demo_1", email: demoUser.email, demoExpiresAt: demoUser.demoExpiresAt };
+    expect(await session({ session: base, token } as SessionArgs)).toBe(base);
+  });
+});
+
+describe("demoProvider", () => {
+  const authorize = (demo: DemoAccounts, now = () => NOW) =>
+    (demoProvider(demo, now).options as CredentialsConfig).authorize({}, {} as never);
+
+  it("creates a demo account at the current time", async () => {
+    const demo = fakeDemo();
+    expect(await authorize(demo)).toEqual({
+      id: "demo_1",
+      email: "demo-1@demo.lattice.invalid",
+      name: "Demo candidate",
+      demoExpiresAt: NOW + 24 * HOUR,
+    });
+    expect(demo.start).toHaveBeenCalledWith(new Date(NOW));
+  });
+
+  it("declines (CredentialsSignin) when demo capacity is reached", async () => {
+    const demo = fakeDemo(async () => {
+      throw new DemoCapacityError();
+    });
+    expect(await authorize(demo)).toBeNull();
+  });
+
+  it("lets unexpected errors surface", async () => {
+    const demo = fakeDemo(async () => {
+      throw new Error("database down");
+    });
+    await expect(authorize(demo)).rejects.toThrow("database down");
+  });
+});
+
 describe("buildAuthOptions", () => {
-  const options = buildAuthOptions(config, createInMemoryUserStore());
+  // NextAuth merges a provider's user `options` (where our `id: "demo"` lives) over its
+  // defaults at runtime, so read the id the way NextAuth will.
+  const providerIds = (opts: ReturnType<typeof buildAuthOptions>) =>
+    opts.providers.map((provider) => (provider.options as { id?: string })?.id ?? provider.id);
+  const deps = () => ({ users: createInMemoryUserStore(), demo: fakeDemo() });
+  const options = buildAuthOptions(config, deps());
 
   it("uses rolling JWT sessions signed with the configured secret", () => {
     expect(options.secret).toBe(config.secret);
@@ -157,7 +272,14 @@ describe("buildAuthOptions", () => {
   });
 
   it("configures Google as the only provider", () => {
-    expect(options.providers.map((provider) => provider.id)).toEqual(["google"]);
+    expect(providerIds(options)).toEqual(["google"]);
+  });
+
+  it("adds the demo provider when demo mode is on, with or without Google", () => {
+    const both = buildAuthOptions({ ...config, demo: true }, deps());
+    expect(providerIds(both)).toEqual(["google", DEMO_PROVIDER_ID]);
+    const demoOnly = buildAuthOptions({ ...config, google: null, demo: true }, deps());
+    expect(providerIds(demoOnly)).toEqual([DEMO_PROVIDER_ID]);
   });
 
   it("routes sign-in and errors to the custom page", () => {

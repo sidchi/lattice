@@ -48,7 +48,7 @@ function q(
 let db: TestDatabase;
 
 beforeEach(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma, fixture);
 });
 
@@ -189,7 +189,7 @@ describe("getQuestionBySlug", () => {
 
 describe("with the real seed data", () => {
   it("facet totals add up to the question count", async () => {
-    const real = createTestDatabase();
+    const real = await createTestDatabase();
     try {
       await seedQuestionBank(real.prisma);
       const [all, facets] = await Promise.all([

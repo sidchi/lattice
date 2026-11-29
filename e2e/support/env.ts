@@ -20,9 +20,9 @@ export const E2E_NEXTAUTH_SECRET = "e2e-only-secret-not-used-anywhere-else-01234
 export const E2E_GOOGLE_CLIENT_ID = "e2e-client-id.apps.googleusercontent.com";
 
 /**
- * Server environment for `next build` and `next start` under test. Sign-in is configured (so
- * the real NextAuth routes and middleware run), and the LLM settings are cleared so feedback
- * uses the deterministic offline evaluator.
+ * Server environment for `next build` and `next start` under test. Google sign-in and demo
+ * mode are both configured (so the real NextAuth routes and middleware run), and the LLM
+ * settings are cleared so feedback uses the deterministic offline evaluator.
  */
 export const e2eServerEnv: Record<string, string> = {
   DATABASE_URL: `file:${E2E_DATABASE_FILE}`,
@@ -30,6 +30,7 @@ export const e2eServerEnv: Record<string, string> = {
   NEXTAUTH_SECRET: E2E_NEXTAUTH_SECRET,
   GOOGLE_CLIENT_ID: E2E_GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET: "e2e-client-secret",
+  DEMO_MODE: "true",
   LLM_PROVIDER: "",
   LLM_API_KEY: "",
   LLM_MODEL: "",

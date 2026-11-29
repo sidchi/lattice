@@ -20,7 +20,7 @@ let userId: string;
 let otherUserId: string;
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
   userId = (await db.prisma.user.create({ data: { email: "ada@example.com" } })).id;
   otherUserId = (await db.prisma.user.create({ data: { email: "eve@example.com" } })).id;

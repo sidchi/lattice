@@ -16,6 +16,7 @@ const configured = {
   NEXTAUTH_SECRET: "s".repeat(32),
   GOOGLE_CLIENT_ID: "client-id",
   GOOGLE_CLIENT_SECRET: "client-secret",
+  DEMO_MODE: "",
 };
 
 /** `src/auth.ts` and `env.ts` cache per process, so each test gets fresh modules. */
@@ -55,6 +56,7 @@ describe("src/auth", () => {
       email: "ada@example.com",
       name: "Ada",
       image: null,
+      demoExpiresAt: null,
     });
   });
 
@@ -74,5 +76,26 @@ describe("src/auth", () => {
       "NEXT_REDIRECT:/signin?callbackUrl=%2Fhistory",
     );
     expect(redirect).toHaveBeenCalledWith("/signin?callbackUrl=%2Fhistory");
+  });
+
+  it("reports which sign-in methods are offered", async () => {
+    expect((await loadAuth()).getSignInMethods()).toEqual({ google: true, demo: false });
+    expect((await loadAuth({})).getSignInMethods()).toEqual({ google: false, demo: false });
+    const demoOnly = await loadAuth({ NEXTAUTH_SECRET: "s".repeat(32), DEMO_MODE: "true" });
+    expect(demoOnly.isAuthEnabled()).toBe(true);
+    expect(demoOnly.getSignInMethods()).toEqual({ google: false, demo: true });
+  });
+
+  it("returns a demo user's expiry as a Date", async () => {
+    const auth = await loadAuth({ NEXTAUTH_SECRET: "s".repeat(32), DEMO_MODE: "true" });
+    const expiresAt = Date.parse("2099-01-01T00:00:00.000Z");
+    vi.mocked(getServerSession).mockResolvedValue({
+      expires: "2099-01-01T00:00:00.000Z",
+      user: { id: "demo_1", email: "demo-1@demo.lattice.invalid", demoExpiresAt: expiresAt },
+    });
+    expect(await auth.getCurrentUser()).toMatchObject({
+      id: "demo_1",
+      demoExpiresAt: new Date(expiresAt),
+    });
   });
 });

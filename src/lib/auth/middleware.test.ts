@@ -54,6 +54,18 @@ describe("authMiddleware", () => {
     expect(redirectTarget(res)).toBe("/signin");
   });
 
+  it("lets a live demo session through", async () => {
+    const token = { sub: "demo_1", demoExpiresAt: Date.now() + 60_000 };
+    const res = await authMiddleware(await request("/practice", token), secret);
+    expect(redirectTarget(res)).toBeNull();
+  });
+
+  it("sends an expired demo session to sign-in with an explanation", async () => {
+    const token = { sub: "demo_1", demoExpiresAt: Date.now() - 1 };
+    const res = await authMiddleware(await request("/history", token), secret);
+    expect(redirectTarget(res)).toBe("/signin?callbackUrl=%2Fhistory&error=DemoExpired");
+  });
+
   it("treats everyone as signed out when auth is not configured", async () => {
     const res = await authMiddleware(await request("/dashboard", { sub: "user_1" }), undefined);
     expect(redirectTarget(res)).toBe("/signin");

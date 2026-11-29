@@ -1,6 +1,7 @@
 import { getToken } from "next-auth/jwt";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { DEMO_EXPIRED_ERROR, isDemoTokenExpired } from "./demo-token";
 import { isProtectedPath, signInUrl } from "./paths";
 
 /**
@@ -19,8 +20,13 @@ export async function authMiddleware(
 
   // No secret means sign-in is not configured, so nobody can be signed in.
   const token = secret ? await getToken({ req, secret }) : null;
-  if (token?.sub) return NextResponse.next();
+  const demoExpired = token ? isDemoTokenExpired(token) : false;
+  if (token?.sub && !demoExpired) return NextResponse.next();
 
   const { pathname, search } = req.nextUrl;
-  return NextResponse.redirect(new URL(signInUrl(`${pathname}${search}`), req.url));
+  const target = signInUrl(
+    `${pathname}${search}`,
+    demoExpired ? { error: DEMO_EXPIRED_ERROR } : {},
+  );
+  return NextResponse.redirect(new URL(target, req.url));
 }

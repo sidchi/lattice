@@ -61,7 +61,7 @@ let alice: string;
 let bob: string;
 
 beforeEach(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma, fixture);
   alice = (await db.prisma.user.create({ data: { email: "alice@example.com" } })).id;
   bob = (await db.prisma.user.create({ data: { email: "bob@example.com" } })).id;

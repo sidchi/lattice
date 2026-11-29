@@ -54,7 +54,7 @@ export default function HomePage() {
       </section>
 
       <footer className="text-muted text-sm">
-        Early access: timed practice is live; rubric-based AI feedback is next.
+        Timed mock interviews, rubric-based feedback and progress tracking are live.
       </footer>
     </main>
   );

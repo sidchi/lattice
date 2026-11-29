@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { requireUser } from "@/auth";
+import { DemoBanner } from "@/components/auth/demo-banner";
 import { FeedbackForm } from "@/components/feedback/feedback-form";
 import { FeedbackPanel } from "@/components/feedback/feedback-panel";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
@@ -56,6 +57,7 @@ export default async function PracticeSessionPage({
             · {formatTimeLimit(session.timeLimitSec)} total
           </p>
         </header>
+        <DemoBanner expiresAt={user.demoExpiresAt} />
         <PracticeRunner
           sessionId={session.id}
           deadline={session.deadline.toISOString()}
@@ -105,6 +107,7 @@ export default async function PracticeSessionPage({
           />
         </div>
       </header>
+      <DemoBanner expiresAt={user.demoExpiresAt} />
 
       <ol className="flex flex-col gap-8">
         {session.answers.map((answer, index) => (

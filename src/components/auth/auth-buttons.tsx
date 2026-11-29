@@ -25,6 +25,28 @@ export function GoogleSignInButton({ callbackUrl }: { callbackUrl: string }) {
   );
 }
 
+/**
+ * Starts a throwaway demo account (the "demo" credentials provider) and lands on
+ * `callbackUrl`. No form fields: NextAuth's client adds the CSRF token to the POST.
+ */
+export function DemoSignInButton({ callbackUrl }: { callbackUrl: string }) {
+  const [pending, setPending] = useState(false);
+  return (
+    <button
+      type="button"
+      className="border-border inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold transition-colors hover:bg-current/5 disabled:cursor-wait disabled:opacity-60"
+      disabled={pending}
+      aria-busy={pending}
+      onClick={() => {
+        setPending(true);
+        void signIn("demo", { callbackUrl });
+      }}
+    >
+      {pending ? "Starting the demo…" : "Try the demo"}
+    </button>
+  );
+}
+
 export function SignOutButton() {
   const [pending, setPending] = useState(false);
   return (

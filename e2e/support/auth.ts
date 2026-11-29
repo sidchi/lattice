@@ -18,10 +18,17 @@ export const SESSION_COOKIE = "next-auth.session-token";
 export async function mintSessionToken(
   persona: ProvisionedPersona,
   secret: string = E2E_NEXTAUTH_SECRET,
+  extraClaims: Record<string, unknown> = {},
 ): Promise<string> {
   return encode({
     secret,
-    token: { sub: persona.id, email: persona.email, name: persona.name, picture: null },
+    token: {
+      sub: persona.id,
+      email: persona.email,
+      name: persona.name,
+      picture: null,
+      ...extraClaims,
+    },
   });
 }
 
@@ -29,8 +36,9 @@ export async function signInAs(
   context: BrowserContext,
   persona: ProvisionedPersona,
   secret?: string,
+  extraClaims?: Record<string, unknown>,
 ): Promise<void> {
-  const value = await mintSessionToken(persona, secret);
+  const value = await mintSessionToken(persona, secret, extraClaims);
   await context.addCookies([
     { name: SESSION_COOKIE, value, url: E2E_BASE_URL, httpOnly: true, sameSite: "Lax" },
   ]);
