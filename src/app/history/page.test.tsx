@@ -36,6 +36,7 @@ beforeEach(async () => {
     email: "ada@example.com",
     name: "Ada",
     image: null,
+    demoExpiresAt: null,
   });
 });
 

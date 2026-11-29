@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { requireUser } from "@/auth";
+import { DemoBanner } from "@/components/auth/demo-banner";
 import { evaluatorLabel } from "@/components/feedback/feedback-panel";
 import { ScoreTrendChart } from "@/components/history/score-trend-chart";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
@@ -111,6 +112,7 @@ export default async function HistoryPage({
         className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-12 focus:outline-none sm:px-6 sm:py-16"
       >
         {header}
+        <DemoBanner expiresAt={user.demoExpiresAt} />
         <section className="border-border flex flex-col items-start gap-4 rounded-lg border p-6">
           <p className="text-muted">
             No submitted sessions yet. Finish a mock interview and ask for feedback, and your scores
@@ -134,6 +136,7 @@ export default async function HistoryPage({
       className="mx-auto flex max-w-3xl flex-col gap-10 px-4 py-12 focus:outline-none sm:px-6 sm:py-16"
     >
       {header}
+      <DemoBanner expiresAt={user.demoExpiresAt} />
 
       <section aria-labelledby="summary-heading" className="flex flex-col gap-4">
         <h2 id="summary-heading" className="sr-only">

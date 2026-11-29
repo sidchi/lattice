@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { requireUser } from "@/auth";
+import { DemoBanner } from "@/components/auth/demo-banner";
 import { SignOutButton } from "@/components/auth/auth-buttons";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
 import { getPrisma } from "@/lib/db";
@@ -27,10 +28,13 @@ export default async function DashboardPage() {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Welcome, {displayName}</h1>
-          <p className="text-muted mt-1 text-sm">Signed in as {user.email}</p>
+          <p className="text-muted mt-1 text-sm">
+            {user.demoExpiresAt ? "Demo account" : `Signed in as ${user.email}`}
+          </p>
         </div>
         <SignOutButton />
       </header>
+      <DemoBanner expiresAt={user.demoExpiresAt} />
       <div className="flex flex-wrap gap-3">
         <Link
           href="/practice"

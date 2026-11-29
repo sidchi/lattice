@@ -27,3 +27,17 @@ export function getEvaluator(): AnswerEvaluator {
   cached ??= createEvaluator(getLlmConfig(getServerEnv()));
   return cached;
 }
+
+let heuristic: AnswerEvaluator | undefined;
+
+/**
+ * The evaluator for one user. Demo accounts always get the offline heuristic: anyone can
+ * create one with a click, so letting them reach a paid model would turn the demo into a
+ * free, unauthenticated LLM endpoint billed to this deployment. Real users get the
+ * configured evaluator.
+ */
+export function getEvaluatorFor(user: { demoExpiresAt: Date | null }): AnswerEvaluator {
+  if (!user.demoExpiresAt) return getEvaluator();
+  heuristic ??= new HeuristicEvaluator();
+  return heuristic;
+}

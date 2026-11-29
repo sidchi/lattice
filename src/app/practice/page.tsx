@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { requireUser } from "@/auth";
+import { DemoBanner } from "@/components/auth/demo-banner";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
 import { getPrisma } from "@/lib/db";
 import { HISTORY_PATH } from "@/lib/history/paths";
@@ -48,6 +49,7 @@ export default async function PracticePage({
           saves automatically, and the session submits itself when time runs out.
         </p>
       </header>
+      <DemoBanner expiresAt={user.demoExpiresAt} />
 
       <section aria-labelledby="start-heading" className="flex flex-col gap-4">
         <h2 id="start-heading" className="text-xl font-semibold">

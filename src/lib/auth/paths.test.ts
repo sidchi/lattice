@@ -69,4 +69,11 @@ describe("signInUrl", () => {
   it("drops unsafe return targets", () => {
     expect(signInUrl("https://evil.example")).toBe("/signin");
   });
+
+  it("adds an error code, with or without a return path", () => {
+    expect(signInUrl(undefined, { error: "DemoExpired" })).toBe("/signin?error=DemoExpired");
+    expect(signInUrl("/history", { error: "DemoExpired" })).toBe(
+      "/signin?callbackUrl=%2Fhistory&error=DemoExpired",
+    );
+  });
 });

@@ -4,9 +4,14 @@ import { z } from "zod";
  * Server-side environment schema.
  *
  * Everything is optional so a fresh clone builds and runs with zero configuration: the
- * database defaults to a local SQLite file and sign-in stays off until Google OAuth is
- * configured. Cross-field rules (see {@link parseServerEnv}) reject half-configured setups.
+ * database defaults to a local SQLite file and sign-in stays off until Google OAuth or demo
+ * mode is configured. Cross-field rules (see {@link parseServerEnv}) reject half-configured
+ * setups.
  */
+const flag = z
+  .enum(["true", "false", "1", "0"], { message: 'must be "true" or "false"' })
+  .transform((value) => value === "true" || value === "1");
+
 const serverEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().min(1).optional(),
@@ -14,6 +19,10 @@ const serverEnvSchema = z.object({
   NEXTAUTH_SECRET: z.string().min(32, "NEXTAUTH_SECRET must be at least 32 characters").optional(),
   GOOGLE_CLIENT_ID: z.string().min(1).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+  /** Lets visitors try the app with a throwaway account, no Google sign-in (roadmap item 9). */
+  DEMO_MODE: flag.optional(),
+  /** Bearer token Vercel Cron sends to /api/cron/*. Unset means those endpoints refuse. */
+  CRON_SECRET: z.string().min(16, "CRON_SECRET must be at least 16 characters").optional(),
   /** Answer feedback (roadmap item 6). Unset means the offline heuristic evaluator. */
   LLM_PROVIDER: z.enum(["anthropic", "openai", "heuristic"]).optional(),
   LLM_API_KEY: z.string().min(1).optional(),
@@ -62,6 +71,9 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
   if (googlePair.every(Boolean) && !env.NEXTAUTH_SECRET) {
     issues.push("NEXTAUTH_SECRET is required when Google sign-in is configured");
   }
+  if (env.DEMO_MODE && !env.NEXTAUTH_SECRET) {
+    issues.push("NEXTAUTH_SECRET is required when DEMO_MODE is on");
+  }
   const remoteLlm = env.LLM_PROVIDER === "anthropic" || env.LLM_PROVIDER === "openai";
   if (remoteLlm && (!env.LLM_API_KEY || !env.LLM_MODEL)) {
     issues.push(
@@ -79,25 +91,31 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
   return env;
 }
 
-/** Google OAuth settings, present only when sign-in is fully configured. */
+/** Sign-in settings, present only when at least one sign-in method is configured. */
 export type AuthConfig = {
-  googleClientId: string;
-  googleClientSecret: string;
+  /** Encrypts session cookies. */
   secret: string;
+  /** Google OAuth client, or `null` when only demo mode is on. */
+  google: { clientId: string; clientSecret: string } | null;
+  /** Demo mode: visitors can start a throwaway account without signing in. */
+  demo: boolean;
 };
 
 /**
- * Sign-in is optional so the app runs on a fresh clone. Returns `null` when Google OAuth is
- * not configured; {@link parseServerEnv} has already rejected half-configured setups.
+ * Sign-in is optional so the app runs on a fresh clone. Returns `null` when neither Google
+ * OAuth nor demo mode is configured; {@link parseServerEnv} has already rejected
+ * half-configured setups.
  */
 export function getAuthConfig(env: ServerEnv): AuthConfig | null {
-  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, NEXTAUTH_SECRET } = env;
-  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !NEXTAUTH_SECRET) return null;
-  return {
-    googleClientId: GOOGLE_CLIENT_ID,
-    googleClientSecret: GOOGLE_CLIENT_SECRET,
-    secret: NEXTAUTH_SECRET,
-  };
+  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, NEXTAUTH_SECRET, DEMO_MODE } = env;
+  if (!NEXTAUTH_SECRET) return null;
+  const google =
+    GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET
+      ? { clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET }
+      : null;
+  const demo = DEMO_MODE === true;
+  if (!google && !demo) return null;
+  return { secret: NEXTAUTH_SECRET, google, demo };
 }
 
 /** LLM settings for answer feedback; `null` means the offline heuristic evaluator. */

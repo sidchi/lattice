@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { requireUser } from "@/auth";
 import { getPrisma } from "@/lib/db";
 import type { AnswerEvaluator } from "@/lib/feedback/evaluator";
-import { getEvaluator } from "@/lib/feedback/factory";
+import { getEvaluatorFor } from "@/lib/feedback/factory";
 import { seedQuestionBank } from "@/lib/seed/seed";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
 import { evaluationFor } from "@/test/feedback";
@@ -22,7 +22,7 @@ vi.mock(import("@/lib/db"), async (importOriginal) => ({
   ...(await importOriginal()),
   getPrisma: vi.fn(),
 }));
-vi.mock("@/lib/feedback/factory", () => ({ getEvaluator: vi.fn() }));
+vi.mock("@/lib/feedback/factory", () => ({ getEvaluatorFor: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -49,6 +49,7 @@ beforeEach(() => {
     email: "ada@example.com",
     name: "Ada",
     image: null,
+    demoExpiresAt: null,
   });
 });
 
@@ -148,6 +149,7 @@ describe("savePracticeAction / submitPracticeAction", () => {
       email: "eve@example.com",
       name: null,
       image: null,
+      demoExpiresAt: null,
     });
     expect(await savePracticeAction(id, [])).toEqual({ ok: false, error: "not_found" });
     expect(await submitPracticeAction(id, [])).toEqual({ ok: false, error: "not_found" });
@@ -161,7 +163,7 @@ describe("requestFeedbackAction", () => {
   };
 
   beforeEach(() => {
-    vi.mocked(getEvaluator).mockReturnValue(evaluator);
+    vi.mocked(getEvaluatorFor).mockReturnValue(evaluator);
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -185,6 +187,8 @@ describe("requestFeedbackAction", () => {
       `NEXT_REDIRECT:/practice/${id}`,
     );
     expect(requireUser).toHaveBeenLastCalledWith(`/practice/${id}`);
+    // The evaluator is chosen per user, so demo accounts can be kept off paid models.
+    expect(getEvaluatorFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: userId }));
     const feedback = await db.prisma.feedback.findFirstOrThrow({
       where: { answer: { sessionId: id } },
     });
@@ -230,6 +234,7 @@ describe("requestFeedbackAction", () => {
       email: "eve@example.com",
       name: null,
       image: null,
+      demoExpiresAt: null,
     });
     await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
       /^NEXT_REDIRECT:\/practice$/,

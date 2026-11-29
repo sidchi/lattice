@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { requireUser } from "@/auth";
 import { getPrisma } from "@/lib/db";
-import { getEvaluator } from "@/lib/feedback/factory";
+import { getEvaluatorFor } from "@/lib/feedback/factory";
 import { generateSessionFeedback } from "@/lib/feedback/service";
 import { practiceHref, PRACTICE_PATH } from "@/lib/practice/paths";
 import {
@@ -92,9 +92,15 @@ export async function requestFeedbackAction(form: FormData): Promise<void> {
   if (!id.success) redirect(PRACTICE_PATH);
   const href = practiceHref(id.data);
 
-  const result = await generateSessionFeedback(getPrisma(), user.id, id.data, getEvaluator(), {
-    regenerate: form.get("regenerate") === "true",
-  });
+  const result = await generateSessionFeedback(
+    getPrisma(),
+    user.id,
+    id.data,
+    getEvaluatorFor(user),
+    {
+      regenerate: form.get("regenerate") === "true",
+    },
+  );
   if (!result.ok) {
     redirect(result.error === "not_found" ? PRACTICE_PATH : `${href}?feedback=${result.error}`);
   }

@@ -57,24 +57,62 @@ describe("parseServerEnv", () => {
   });
 });
 
-describe("getAuthConfig", () => {
+describe("demo mode and cron settings", () => {
   const secret = "s".repeat(32);
 
-  it("is null when Google OAuth is not configured", () => {
+  it.each([
+    ["true", true],
+    ["1", true],
+    ["false", false],
+    ["0", false],
+  ])("parses DEMO_MODE=%s", (raw, expected) => {
+    expect(parseServerEnv({ DEMO_MODE: raw, NEXTAUTH_SECRET: secret }).DEMO_MODE).toBe(expected);
+  });
+
+  it("rejects other DEMO_MODE values", () => {
+    expect(() => parseServerEnv({ DEMO_MODE: "yes" })).toThrow(/DEMO_MODE/);
+  });
+
+  it("requires NEXTAUTH_SECRET for demo mode", () => {
+    expect(() => parseServerEnv({ DEMO_MODE: "true" })).toThrow(
+      /NEXTAUTH_SECRET is required when DEMO_MODE is on/,
+    );
+  });
+
+  it("requires a reasonably long CRON_SECRET", () => {
+    expect(() => parseServerEnv({ CRON_SECRET: "short" })).toThrow(/CRON_SECRET/);
+    expect(parseServerEnv({ CRON_SECRET: "c".repeat(16) }).CRON_SECRET).toBe("c".repeat(16));
+  });
+});
+
+describe("getAuthConfig", () => {
+  const secret = "s".repeat(32);
+  const google = { GOOGLE_CLIENT_ID: "client-id", GOOGLE_CLIENT_SECRET: "client-secret" };
+
+  it("is null when no sign-in method is configured", () => {
     expect(getAuthConfig(parseServerEnv({ NEXTAUTH_SECRET: secret }))).toBeNull();
+    expect(
+      getAuthConfig(parseServerEnv({ NEXTAUTH_SECRET: secret, DEMO_MODE: "false" })),
+    ).toBeNull();
   });
 
   it("returns the Google credentials and secret when fully configured", () => {
-    const env = parseServerEnv({
-      NEXTAUTH_SECRET: secret,
-      GOOGLE_CLIENT_ID: "client-id",
-      GOOGLE_CLIENT_SECRET: "client-secret",
-    });
+    const env = parseServerEnv({ NEXTAUTH_SECRET: secret, ...google });
     expect(getAuthConfig(env)).toEqual({
-      googleClientId: "client-id",
-      googleClientSecret: "client-secret",
       secret,
+      google: { clientId: "client-id", clientSecret: "client-secret" },
+      demo: false,
     });
+  });
+
+  it("enables sign-in with demo mode alone", () => {
+    const env = parseServerEnv({ NEXTAUTH_SECRET: secret, DEMO_MODE: "true" });
+    expect(getAuthConfig(env)).toEqual({ secret, google: null, demo: true });
+  });
+
+  it("offers both methods together", () => {
+    const env = parseServerEnv({ NEXTAUTH_SECRET: secret, DEMO_MODE: "true", ...google });
+    expect(getAuthConfig(env)).toMatchObject({ google: { clientId: "client-id" }, demo: true });
   });
 });
 

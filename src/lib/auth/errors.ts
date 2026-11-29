@@ -11,6 +11,10 @@ const messages: Record<string, string> = {
   Callback: "Google sign-in did not complete. Please try again.",
   Configuration: "Sign-in is misconfigured on this server.",
   SessionRequired: "Please sign in to continue.",
+  // Demo mode. The credentials provider returns null only when demo capacity is reached.
+  CredentialsSignin: "The demo is at capacity right now. Please try again in a little while.",
+  DemoExpired:
+    "Your demo has ended and its practice data has been deleted. Start a new demo to keep exploring.",
 };
 
 const fallback = "Something went wrong while signing in. Please try again.";

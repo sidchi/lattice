@@ -37,14 +37,19 @@ enum PracticeSessionStatus {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  image     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  /// Set only for demo-mode users: when the account and everything it owns is purged.
+  /// `null` for real (Google) users, who are never purged.
+  demoExpiresAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   practiceSessions PracticeSession[]
+
+  @@index([demoExpiresAt])
 }
 
 /// A company a question is commonly associated with. Tags are illustrative topic fits,

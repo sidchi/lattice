@@ -51,9 +51,15 @@ export function safeCallbackUrl(
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-/** The sign-in URL that returns the user to `returnTo` afterwards. */
-export function signInUrl(returnTo?: string): string {
+/**
+ * The sign-in URL that returns the user to `returnTo` afterwards, optionally showing one of
+ * the fixed error messages in src/lib/auth/errors.ts.
+ */
+export function signInUrl(returnTo?: string, { error }: { error?: string } = {}): string {
   const target = safeCallbackUrl(returnTo);
-  if (target === DEFAULT_AFTER_SIGN_IN) return SIGN_IN_PATH;
-  return `${SIGN_IN_PATH}?${new URLSearchParams({ callbackUrl: target })}`;
+  const params = new URLSearchParams();
+  if (target !== DEFAULT_AFTER_SIGN_IN) params.set("callbackUrl", target);
+  if (error) params.set("error", error);
+  const query = params.toString();
+  return query ? `${SIGN_IN_PATH}?${query}` : SIGN_IN_PATH;
 }
