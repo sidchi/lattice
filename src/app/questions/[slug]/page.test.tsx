@@ -23,7 +23,7 @@ vi.mock("next/navigation", () => ({
 let db: TestDatabase;
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
 });
 

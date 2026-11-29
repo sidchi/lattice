@@ -1,8 +1,10 @@
 // Lattice data model.
 //
-// SQLite in development (via the better-sqlite3 driver adapter), Postgres in production
-// (roadmap item 9). Everything here is portable across both: no arrays, no JSON columns,
-// and enums are stored as TEXT on SQLite.
+// This is the canonical schema: SQLite in development and tests (better-sqlite3 driver
+// adapter). Production runs on Postgres (pg driver adapter) from prisma/postgres/schema.prisma,
+// which `npm run db:sync-postgres` derives from this file; only the datasource differs.
+// Everything here is portable across both: no arrays, no JSON columns, and enums are stored
+// as TEXT on SQLite. A schema change needs a migration for each provider (see the README).
 //
 // Naming note: the interview "session" from the roadmap is `PracticeSession`, so "session"
 // stays unambiguous next to login sessions. Login sessions are encrypted JWT cookies (see

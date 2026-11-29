@@ -16,7 +16,7 @@ const NOW = new Date("2026-11-20T12:00:00Z");
 const day = (n: number) => new Date(Date.UTC(2026, 10, n, 9));
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
 });
 

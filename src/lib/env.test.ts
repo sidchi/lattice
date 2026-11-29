@@ -57,6 +57,42 @@ describe("parseServerEnv", () => {
   });
 });
 
+describe("database configuration", () => {
+  const postgres = "postgresql://app:secret@db.example.com:5432/lattice";
+
+  it.each(["file:./dev.db", postgres, "postgres://app@localhost/lattice"])("accepts %s", (url) => {
+    expect(parseServerEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+  });
+
+  it("rejects an unsupported scheme without echoing the URL", () => {
+    try {
+      parseServerEnv({ DATABASE_URL: "mysql://root:hunter2@localhost/lattice" });
+      expect.unreachable();
+    } catch (error) {
+      expect(String(error)).toMatch(/DATABASE_URL: Unsupported DATABASE_URL scheme "mysql"/);
+      expect(String(error)).not.toContain("hunter2");
+    }
+  });
+
+  it("accepts DIRECT_URL only next to a Postgres DATABASE_URL", () => {
+    expect(parseServerEnv({ DATABASE_URL: postgres, DIRECT_URL: postgres }).DIRECT_URL).toBe(
+      postgres,
+    );
+    expect(() => parseServerEnv({ DIRECT_URL: postgres })).toThrow(/DIRECT_URL is for Postgres/);
+    expect(() => parseServerEnv({ DATABASE_URL: postgres, DIRECT_URL: "file:x.db" })).toThrow(
+      /DIRECT_URL is for Postgres/,
+    );
+  });
+
+  it("refuses SQLite on Vercel, including the default", () => {
+    expect(() => parseServerEnv({ VERCEL: "1" })).toThrow(/must be a Postgres URL on Vercel/);
+    expect(() => parseServerEnv({ VERCEL: "1", DATABASE_URL: "file:./dev.db" })).toThrow(
+      /must be a Postgres URL on Vercel/,
+    );
+    expect(parseServerEnv({ VERCEL: "1", DATABASE_URL: postgres }).VERCEL).toBe("1");
+  });
+});
+
 describe("demo mode and cron settings", () => {
   const secret = "s".repeat(32);
 

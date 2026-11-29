@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  DEFAULT_DATABASE_URL,
+  type DatabaseProvider,
+  databaseProvider,
+  UnsupportedDatabaseUrlError,
+} from "./db-provider";
+
 /**
  * Server-side environment schema.
  *
@@ -14,7 +21,10 @@ const flag = z
 
 const serverEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  /** `file:<path>` (SQLite) or `postgres://…`. The app's runtime connection; may be pooled. */
   DATABASE_URL: z.string().min(1).optional(),
+  /** Unpooled Postgres URL for the Prisma CLI (migrations). Read by prisma.config.ts. */
+  DIRECT_URL: z.string().min(1).optional(),
   NEXTAUTH_URL: z.string().url().optional(),
   NEXTAUTH_SECRET: z.string().min(32, "NEXTAUTH_SECRET must be at least 32 characters").optional(),
   GOOGLE_CLIENT_ID: z.string().min(1).optional(),
@@ -23,6 +33,8 @@ const serverEnvSchema = z.object({
   DEMO_MODE: flag.optional(),
   /** Bearer token Vercel Cron sends to /api/cron/*. Unset means those endpoints refuse. */
   CRON_SECRET: z.string().min(16, "CRON_SECRET must be at least 16 characters").optional(),
+  /** Set by Vercel on its build and runtime machines. */
+  VERCEL: z.string().optional(),
   /** Answer feedback (roadmap item 6). Unset means the offline heuristic evaluator. */
   LLM_PROVIDER: z.enum(["anthropic", "openai", "heuristic"]).optional(),
   LLM_API_KEY: z.string().min(1).optional(),
@@ -61,6 +73,7 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
 
   const env = result.data;
   const issues: string[] = [];
+  issues.push(...databaseIssues(env));
   const googlePair = [env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET];
   if (googlePair.some(Boolean) && !googlePair.every(Boolean)) {
     issues.push("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together");
@@ -89,6 +102,33 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
   }
   if (issues.length > 0) throw new EnvValidationError(issues);
   return env;
+}
+
+function databaseIssues(env: z.infer<typeof serverEnvSchema>): string[] {
+  const issues: string[] = [];
+  const providerOf = (name: string, url: string): DatabaseProvider | undefined => {
+    try {
+      return databaseProvider(url);
+    } catch (error) {
+      if (!(error instanceof UnsupportedDatabaseUrlError)) throw error;
+      issues.push(`${name}: ${error.message}`);
+      return undefined;
+    }
+  };
+
+  const provider = providerOf("DATABASE_URL", env.DATABASE_URL ?? DEFAULT_DATABASE_URL);
+  if (env.DIRECT_URL) {
+    const direct = providerOf("DIRECT_URL", env.DIRECT_URL);
+    if (direct && (direct !== "postgresql" || provider !== "postgresql")) {
+      issues.push("DIRECT_URL is for Postgres: set it only alongside a postgres:// DATABASE_URL");
+    }
+  }
+  // Vercel functions have a read-only, per-instance filesystem: a SQLite file there either
+  // fails to open or silently forgets every write when the instance is recycled.
+  if (env.VERCEL && provider === "sqlite") {
+    issues.push("DATABASE_URL must be a Postgres URL on Vercel; SQLite files do not persist there");
+  }
+  return issues;
 }
 
 /** Sign-in settings, present only when at least one sign-in method is configured. */

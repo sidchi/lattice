@@ -19,8 +19,8 @@ const later = (ms: number) => new Date(NOW.getTime() + ms);
 
 let db: TestDatabase;
 
-beforeEach(() => {
-  db = createTestDatabase();
+beforeEach(async () => {
+  db = await createTestDatabase();
 });
 
 afterEach(async () => {

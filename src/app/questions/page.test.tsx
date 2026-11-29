@@ -26,7 +26,7 @@ let db: TestDatabase;
 let total: number;
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
   total = await db.prisma.question.count();
 });

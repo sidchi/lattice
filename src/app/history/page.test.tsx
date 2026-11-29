@@ -19,7 +19,7 @@ let db: TestDatabase;
 let userId: string;
 
 beforeAll(async () => {
-  db = createTestDatabase();
+  db = await createTestDatabase();
   await seedQuestionBank(db.prisma);
 });
 

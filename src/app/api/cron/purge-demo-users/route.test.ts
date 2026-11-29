@@ -13,8 +13,8 @@ vi.mock(import("@/lib/db"), async (importOriginal) => ({
 const secret = "c".repeat(32);
 let db: TestDatabase;
 
-beforeEach(() => {
-  db = createTestDatabase();
+beforeEach(async () => {
+  db = await createTestDatabase();
 });
 
 afterEach(async () => {

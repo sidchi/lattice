@@ -1,16 +1,23 @@
 // @vitest-environment node
-import Database from "better-sqlite3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Prisma } from "@/generated/prisma/client";
-import { getPrisma } from "@/lib/db";
-import { createTestDatabase, readMigrations, type TestDatabase } from "@/test/db";
+import { createPrismaClient, getPrisma } from "@/lib/db";
+import { createTestDatabase, testDatabaseProvider, type TestDatabase } from "@/test/db";
 
 describe("committed migrations", () => {
-  // CI also runs `prisma migrate diff` against a migrated database; this is the fast local
-  // guard that the hand-maintained SQL and the Prisma schema have not drifted apart.
-  const raw = new Database(":memory:");
-  for (const sql of readMigrations()) raw.exec(sql);
+  // CI also runs `prisma migrate diff` against a migrated database for each provider; this is
+  // the fast guard that the hand-maintained SQL and the Prisma schema have not drifted apart.
+  // It runs against whichever provider the suite targets (see src/test/db.ts).
+  let db: TestDatabase;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+  });
+
+  afterAll(async () => {
+    await db.dispose();
+  });
 
   const scalarFields: Record<Prisma.ModelName, Record<string, string>> = {
     User: Prisma.UserScalarFieldEnum,
@@ -23,30 +30,42 @@ describe("committed migrations", () => {
     FeedbackScore: Prisma.FeedbackScoreScalarFieldEnum,
   };
 
-  it("create exactly the tables in the Prisma schema", () => {
-    const tables = raw
-      .prepare<[], { name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-      )
-      .all()
-      .map((t) => t.name);
-    expect(new Set(tables)).toEqual(new Set(Object.values(Prisma.ModelName)));
+  async function tables(): Promise<string[]> {
+    const rows =
+      db.provider === "sqlite"
+        ? await db.prisma.$queryRaw<{ name: string }[]>`
+            SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`
+        : await db.prisma.$queryRaw<{ name: string }[]>`
+            SELECT table_name AS name FROM information_schema.tables
+            WHERE table_schema = ${db.schema} AND table_name <> '_prisma_migrations'`;
+    return rows.map((row) => row.name);
+  }
+
+  async function columns(table: string): Promise<string[]> {
+    const rows =
+      db.provider === "sqlite"
+        ? await db.prisma.$queryRaw<{ name: string }[]>`
+            SELECT name FROM pragma_table_info(${table})`
+        : await db.prisma.$queryRaw<{ name: string }[]>`
+            SELECT column_name AS name FROM information_schema.columns
+            WHERE table_schema = ${db.schema} AND table_name = ${table}`;
+    return rows.map((row) => row.name);
+  }
+
+  it("create exactly the tables in the Prisma schema", async () => {
+    expect(new Set(await tables())).toEqual(new Set(Object.values(Prisma.ModelName)));
   });
 
-  it.each(Object.values(Prisma.ModelName))("give %s exactly its schema columns", (model) => {
-    const columns = raw
-      .prepare<[], { name: string }>(`SELECT name FROM pragma_table_info('${model}')`)
-      .all()
-      .map((c) => c.name);
-    expect(new Set(columns)).toEqual(new Set(Object.values(scalarFields[model])));
+  it.each(Object.values(Prisma.ModelName))("give %s exactly its schema columns", async (model) => {
+    expect(new Set(await columns(model))).toEqual(new Set(Object.values(scalarFields[model])));
   });
 });
 
 describe("data model constraints", () => {
   let db: TestDatabase;
 
-  beforeEach(() => {
-    db = createTestDatabase();
+  beforeEach(async () => {
+    db = await createTestDatabase();
   });
 
   afterEach(async () => {
@@ -168,7 +187,22 @@ describe("getPrisma", () => {
     delete (globalThis as { prisma?: unknown }).prisma;
   });
 
-  it("reuses one client outside production so hot reloads do not leak connections", () => {
+  // One client means one connection pool per server instance. Before Postgres this cached
+  // only outside production, which quietly built a new client on every call in production.
+  it("reuses one client per process, in every environment", () => {
+    vi.stubEnv("NODE_ENV", "production");
     expect(getPrisma()).toBe(getPrisma());
+  });
+});
+
+describe("createPrismaClient", () => {
+  it("explains how to fix a client generated for the other provider", () => {
+    const other =
+      testDatabaseProvider() === "sqlite"
+        ? "postgresql://lattice@localhost:1/never"
+        : "file:./never-created.db";
+    expect(() => createPrismaClient(other)).toThrow(
+      /does not match DATABASE_URL .*npm run db:generate/,
+    );
   });
 });
