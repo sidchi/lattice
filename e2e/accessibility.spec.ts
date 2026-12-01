@@ -5,7 +5,7 @@ import { expect, test } from "./support/fixtures";
 /**
  * Automated WCAG 2.1/2.2 AA checks (axe-core) on every page, in light and dark mode, plus the
  * keyboard behavior axe can't see. Automated checks catch roughly a third to a half of real
- * issues; the README lists what was checked by hand.
+ * issues; docs/testing.md lists what was checked by hand.
  */
 
 const colorSchemes = ["light", "dark"] as const;

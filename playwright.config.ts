@@ -8,8 +8,7 @@ const isCI = Boolean(process.env.CI);
  * End-to-end tests against a production build (`next start`), not the dev server: that is
  * what users get, and it avoids dev-only compile delays making tests flaky.
  *
- * Run `npm run build` first, then `npm run e2e`. See "End-to-end tests and accessibility" in
- * the README.
+ * Run `npm run build` first, then `npm run e2e`. See docs/testing.md.
  */
 export default defineConfig({
   testDir: "./e2e",
