@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { buildHealthReport } from "@/lib/health";
+
+import packageJson from "../../../../package.json";
 
 import { GET } from "./route";
 
@@ -20,5 +22,10 @@ describe("buildHealthReport", () => {
   it("uses the injected clock", () => {
     const report = buildHealthReport(new Date("2026-01-02T03:04:05.000Z"));
     expect(report.timestamp).toBe("2026-01-02T03:04:05.000Z");
+  });
+
+  it("reports the package.json version even when not started through npm", () => {
+    vi.stubEnv("npm_package_version", "");
+    expect(buildHealthReport().version).toBe(packageJson.version);
   });
 });

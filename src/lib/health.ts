@@ -1,3 +1,5 @@
+import packageJson from "../../package.json";
+
 import { getServerEnv } from "./env";
 
 export type HealthReport = {
@@ -13,7 +15,9 @@ export function buildHealthReport(now: Date = new Date()): HealthReport {
   return {
     status: "ok",
     service: "lattice",
-    version: process.env.npm_package_version ?? "0.1.0",
+    // From package.json at build time: `next start` on Vercel runs without npm, so
+    // npm_package_version would be unset there.
+    version: packageJson.version,
     environment: getServerEnv().NODE_ENV,
     timestamp: now.toISOString(),
   };
