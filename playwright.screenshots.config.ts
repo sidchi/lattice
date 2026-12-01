@@ -23,7 +23,7 @@ export default defineConfig({
     ...baseConfig.use,
     ...devices["Desktop Chrome"],
     viewport: { width: 1280, height: 800 },
-    // Retina-sharp images for the README without full-page captures bloating the repository.
+    // Retina-sharp images; only the long pages (feedback, history) are captured full-page.
     deviceScaleFactor: 2,
     colorScheme: "light",
     trace: "off",
