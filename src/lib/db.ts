@@ -11,8 +11,8 @@ export { DEFAULT_DATABASE_URL } from "./db-provider";
 /**
  * Connections per server instance. On serverless hosts every warm instance holds its own
  * pool, so this stays small and production points `DATABASE_URL` at a connection pooler
- * (PgBouncer, Neon's or Supabase's pooled endpoint) that multiplexes them. See "Production"
- * in the README.
+ * (PgBouncer, Neon's or Supabase's pooled endpoint) that multiplexes them. See
+ * docs/production.md.
  */
 export const POSTGRES_POOL_MAX = 5;
 

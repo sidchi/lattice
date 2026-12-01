@@ -1,6 +1,6 @@
 {
   "name": "lattice",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Interview practice platform: question bank, timed mock interviews and rubric-based AI feedback.",
   "license": "MIT",
@@ -22,6 +22,7 @@
     "e2e": "playwright test",
     "e2e:prepare": "tsx e2e/prepare.ts",
     "e2e:report": "playwright show-report e2e/.report",
+    "screenshots": "playwright test --config playwright.screenshots.config.ts",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run test",
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",

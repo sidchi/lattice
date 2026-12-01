@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to Lattice are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/). Each release's section becomes its GitHub release
+notes (see [Releasing](docs/releasing.md)).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-01
+
+First public release: every item on the v1 roadmap.
+
+### Added
+
+- **Question bank** of 52 system-design, behavioral and coding questions with faceted
+  category, difficulty and company filters, canonical filter URLs and a public detail page
+  ([#4](https://github.com/sidchi/lattice/pull/4)).
+- **Timed practice sessions**: 1-3 questions under a server-owned deadline with clock-skew
+  correction, autosave, a submit confirmation and lazy expiry for abandoned sessions
+  ([#5](https://github.com/sidchi/lattice/pull/5)).
+- **Rubric feedback**: provider-agnostic `AnswerEvaluator` with Anthropic and
+  OpenAI-compatible adapters over `fetch`, schema-checked model output with one repair turn,
+  and a deterministic offline evaluator as the default
+  ([#6](https://github.com/sidchi/lattice/pull/6)).
+- **History and progress**: score trend chart (server-rendered SVG with a table fallback),
+  weak areas by rubric dimension, per-category breakdown and paged session history
+  ([#7](https://github.com/sidchi/lattice/pull/7)).
+- **Google sign-in** with NextAuth v4: verified emails only, JWT sessions, middleware plus
+  server-side `requireUser()` checks, and an open-redirect guard
+  ([#3](https://github.com/sidchi/lattice/pull/3)).
+- **Demo mode**: one-click private, throwaway accounts that expire after 24 hours, capped and
+  purged by a daily Vercel Cron, always scored offline
+  ([#9](https://github.com/sidchi/lattice/pull/9)).
+- **Postgres in production** next to SQLite in development, chosen by the `DATABASE_URL`
+  scheme, with a generated Postgres schema, per-provider migrations and drift checks in CI;
+  Vercel deployment config and baseline security headers
+  ([#9](https://github.com/sidchi/lattice/pull/9)).
+- **End-to-end and accessibility tests**: Playwright against the production build and a real
+  database, axe audits (WCAG 2.1 AA) of every page in light and dark mode, a skip link,
+  visible focus rings and keyboard-only practice ([#8](https://github.com/sidchi/lattice/pull/8)).
+- **Data model**: Prisma 7 schema for users, questions, companies, practice sessions, answers
+  and per-dimension feedback scores, with an idempotent, validated seed
+  ([#2](https://github.com/sidchi/lattice/pull/2)).
+- **Project scaffold**: Next.js 15 App Router, TypeScript strict, Tailwind CSS v4, ESLint,
+  Prettier, Vitest and GitHub Actions CI ([#1](https://github.com/sidchi/lattice/pull/1)).
+- **Release polish**: README walkthrough with screenshots, architecture diagrams, design
+  notes split into `docs/`, a reproducible screenshot tour (`npm run screenshots`), this
+  changelog and a tag-driven release workflow.
+
+### Fixed
+
+- `/api/health` reports the real package version. It read `npm_package_version`, which is
+  only set when the server is started through npm, and fell back to `0.1.0` otherwise.
+
+[Unreleased]: https://github.com/sidchi/lattice/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/sidchi/lattice/releases/tag/v1.0.0

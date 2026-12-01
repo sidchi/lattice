@@ -17,7 +17,7 @@ const url = process.env.DIRECT_URL || process.env.DATABASE_URL || DEFAULT_DATABA
 
 // The connection string picks the schema, so `prisma generate` builds a client for the
 // database this environment actually uses, and `migrate deploy` applies that provider's
-// migrations. See "Production" in the README.
+// migrations. See docs/production.md.
 const paths = PRISMA_PATHS[databaseProvider(url)];
 
 export default defineConfig({

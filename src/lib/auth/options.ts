@@ -162,7 +162,7 @@ export function buildAuthOptions(
   return {
     secret: config.secret,
     // JWT sessions keep middleware database-free (it runs on the Edge runtime) and need no
-    // session table. The trade-off is revocation: see the README's auth section.
+    // session table. The trade-off is revocation: see docs/authentication.md.
     session: { strategy: "jwt", maxAge: SESSION_MAX_AGE, updateAge: SESSION_UPDATE_AGE },
     providers,
     pages: { signIn: SIGN_IN_PATH, error: SIGN_IN_PATH },

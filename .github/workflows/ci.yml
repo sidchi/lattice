@@ -111,6 +111,18 @@ jobs:
       - name: Playwright
         # playwright.config.ts prepares a fresh database and starts `next start` on its own.
         run: npm run e2e
+      - name: Screenshot tour
+        # Keeps the README images reproducible: the tour drives the same flows, so a UI change
+        # that breaks it fails here. The fresh images are uploaded for comparison.
+        run: npm run screenshots
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: docs/screenshots
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Upload report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
