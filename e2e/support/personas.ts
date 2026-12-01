@@ -17,6 +17,8 @@ export const personas = {
   dee: { email: "dee@lattice.test", name: "Dee Example" },
   /** Has never practiced: empty states. */
   eve: { email: "eve@lattice.test", name: "Eve Example" },
+  /** The README screenshot tour (`npm run screenshots`): several sessions of history. */
+  sam: { email: "sam@lattice.test", name: "Sam Example" },
 } as const;
 
 export type PersonaName = keyof typeof personas;
