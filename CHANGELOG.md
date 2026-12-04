@@ -7,6 +7,14 @@ notes (see [Releasing](docs/releasing.md)).
 
 ## [Unreleased]
 
+### Added
+
+- **Feedback calibration**: a hand-graded golden set of synthetic answers (including adversarial
+  ones), agreement metrics (exact and within-one agreement, MAE, bias, quadratic weighted kappa)
+  per dimension and category, `npm run eval:feedback` for the heuristic or any configured LLM, a
+  committed heuristic report and a CI gate on its agreement
+  ([design notes](docs/feedback-calibration.md)).
+
 ## [1.0.0] - 2026-12-01
 
 First public release: every item on the v1 roadmap.

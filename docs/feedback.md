@@ -63,5 +63,8 @@ Trade-offs worth discussing:
 - **Regenerate is not rate-limited** for signed-in users yet. Demo accounts, which anyone can
   create, never reach the paid model (see [Demo mode](demo-mode.md)); real users still want a
   per-user budget before a large public launch.
+- **How good are the scores?** Measured, not assumed: [Feedback calibration](feedback-calibration.md)
+  runs any evaluator over a hand-graded golden set and reports agreement. The offline heuristic
+  is measurably lenient and rewards vocabulary, which is why the UI labels it as keyword coverage.
 - **Scores from different evaluators aren't comparable.** The evaluator id and rubric version are
   stored with every row, and `/history` can narrow progress to one evaluator.
