@@ -149,45 +149,47 @@ To deploy, see [Production: Postgres on Vercel](docs/production.md).
 
 ## Scripts
 
-| Script                     | What it does                                          |
-| -------------------------- | ----------------------------------------------------- |
-| `npm run dev`              | Dev server                                            |
-| `npm run build`            | Production build                                      |
-| `npm run lint`             | ESLint                                                |
-| `npm run format[:check]`   | Prettier (write / verify)                             |
-| `npm run typecheck`        | `tsc --noEmit`                                        |
-| `npm test`                 | Unit tests (`npm run test:coverage` for v8 coverage)  |
-| `npm run check`            | Everything CI runs except the build and E2E           |
-| `npm run e2e`              | Playwright end-to-end + accessibility suite           |
-| `npm run e2e:prepare`      | Rebuild the E2E database (the suite runs it itself)   |
-| `npm run e2e:report`       | Open the last E2E HTML report                         |
-| `npm run screenshots`      | Regenerate `docs/screenshots` (after `npm run build`) |
-| `npm run db:migrate`       | Create a migration after editing the Prisma schema    |
-| `npm run db:deploy`        | Apply committed migrations                            |
-| `npm run db:seed`          | Upsert the question bank                              |
-| `npm run db:reset`         | Drop, re-migrate and re-seed the dev database         |
-| `npm run db:studio`        | Browse data in Prisma Studio                          |
-| `npm run db:sync-postgres` | Regenerate `prisma/postgres/schema.prisma`            |
-| `npm run vercel-build`     | Vercel's build: generate, migrate, seed, `next build` |
+| Script                     | What it does                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run dev`              | Dev server                                                                                |
+| `npm run build`            | Production build                                                                          |
+| `npm run lint`             | ESLint                                                                                    |
+| `npm run format[:check]`   | Prettier (write / verify)                                                                 |
+| `npm run typecheck`        | `tsc --noEmit`                                                                            |
+| `npm test`                 | Unit tests (`npm run test:coverage` for v8 coverage)                                      |
+| `npm run check`            | Everything CI runs except the build and E2E                                               |
+| `npm run e2e`              | Playwright end-to-end + accessibility suite                                               |
+| `npm run e2e:prepare`      | Rebuild the E2E database (the suite runs it itself)                                       |
+| `npm run e2e:report`       | Open the last E2E HTML report                                                             |
+| `npm run screenshots`      | Regenerate `docs/screenshots` (after `npm run build`)                                     |
+| `npm run eval:feedback`    | Measure an evaluator against the golden set ([calibration](docs/feedback-calibration.md)) |
+| `npm run db:migrate`       | Create a migration after editing the Prisma schema                                        |
+| `npm run db:deploy`        | Apply committed migrations                                                                |
+| `npm run db:seed`          | Upsert the question bank                                                                  |
+| `npm run db:reset`         | Drop, re-migrate and re-seed the dev database                                             |
+| `npm run db:studio`        | Browse data in Prisma Studio                                                              |
+| `npm run db:sync-postgres` | Regenerate `prisma/postgres/schema.prisma`                                                |
+| `npm run vercel-build`     | Vercel's build: generate, migrate, seed, `next build`                                     |
 
 ## Design notes
 
 Each feature has a short design doc covering how it works and the trade-offs worth
 discussing: what was chosen, what it costs, and what would change at larger scale.
 
-| Doc                                            | Covers                                                                   |
-| ---------------------------------------------- | ------------------------------------------------------------------------ |
-| [Architecture](docs/architecture.md)           | Components, a practice session end to end, deployment                    |
-| [Data model](docs/data-model.md)               | Schema, rubric scores as rows, idempotent seed                           |
-| [Question bank](docs/question-bank.md)         | URL-as-state filters, canonical URLs, faceted counts, paging             |
-| [Practice sessions](docs/practice-sessions.md) | Server-owned clock, lazy expiry, race-safe idempotent writes             |
-| [Answer feedback](docs/feedback.md)            | Rubrics as data, provider adapters, untrusted model output, retries      |
-| [History and progress](docs/history.md)        | Weak areas as a `GROUP BY`, comparing like with like, an honest chart    |
-| [Authentication](docs/authentication.md)       | NextAuth JWT sessions, two layers of protection, open-redirect guard     |
-| [Demo mode](docs/demo-mode.md)                 | Throwaway accounts without an auth bypass, expiry, cost and abuse limits |
-| [Production](docs/production.md)               | SQLite and Postgres from one schema, pooling, migrating during the build |
-| [Testing](docs/testing.md)                     | E2E without completing Google OAuth, accessibility, the screenshot tour  |
-| [Releasing](docs/releasing.md)                 | Versioning, changelog, tag-driven GitHub releases                        |
+| Doc                                                  | Covers                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------ |
+| [Architecture](docs/architecture.md)                 | Components, a practice session end to end, deployment                    |
+| [Data model](docs/data-model.md)                     | Schema, rubric scores as rows, idempotent seed                           |
+| [Question bank](docs/question-bank.md)               | URL-as-state filters, canonical URLs, faceted counts, paging             |
+| [Practice sessions](docs/practice-sessions.md)       | Server-owned clock, lazy expiry, race-safe idempotent writes             |
+| [Answer feedback](docs/feedback.md)                  | Rubrics as data, provider adapters, untrusted model output, retries      |
+| [Feedback calibration](docs/feedback-calibration.md) | Hand-graded golden set, agreement metrics, a CI gate on the heuristic    |
+| [History and progress](docs/history.md)              | Weak areas as a `GROUP BY`, comparing like with like, an honest chart    |
+| [Authentication](docs/authentication.md)             | NextAuth JWT sessions, two layers of protection, open-redirect guard     |
+| [Demo mode](docs/demo-mode.md)                       | Throwaway accounts without an auth bypass, expiry, cost and abuse limits |
+| [Production](docs/production.md)                     | SQLite and Postgres from one schema, pooling, migrating during the build |
+| [Testing](docs/testing.md)                           | E2E without completing Google OAuth, accessibility, the screenshot tour  |
+| [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                        |
 
 ## Project layout
 
@@ -201,14 +203,14 @@ src/
   lib/            framework-agnostic logic: env validation, auth rules, Prisma client and
                   provider selection, demo accounts, cron auth, seed,
                   question bank filters and read model, practice session lifecycle and timer,
-                  feedback (rubric, evaluators, LLM providers, output validation), history and
+                  feedback (rubric, evaluators, LLM providers, output validation, calibration), history and
                   progress (aggregation, chart geometry), changelog parsing for releases
   types/          module augmentation (NextAuth session shape)
   generated/      Prisma client (generated on install, git-ignored)
   test/           Vitest setup and a throwaway-database helper (SQLite file or Postgres schema)
 prisma/           canonical schema, SQLite migrations, seed entry point
   postgres/       generated Postgres schema and Postgres migrations
-scripts/          sync-postgres-schema.ts, release-notes.ts
+scripts/          sync-postgres-schema.ts, release-notes.ts, eval-feedback.ts
 e2e/              Playwright specs; support/ has personas, the session-cookie fixture and axe
                   helper; screenshots/ has the README screenshot tour
 docs/             design notes and screenshots

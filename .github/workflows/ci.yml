@@ -41,6 +41,10 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm run test:coverage
+      - name: Feedback calibration (offline heuristic)
+        # Fails below the heuristic's agreement floors and publishes the report to the job
+        # summary. See docs/feedback-calibration.md.
+        run: npm run eval:feedback -- --evaluator heuristic --check >> "$GITHUB_STEP_SUMMARY"
       - name: Build
         run: npm run build
         env:

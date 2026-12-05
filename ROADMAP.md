@@ -12,3 +12,19 @@ Interview practice platform built from scratch (Next.js 15 App Router, TypeScrip
 - [x] 8. E2E tests (Playwright) for sign-in, practice flow and results; accessibility pass
 - [x] 9. Production: Postgres via Prisma, Vercel deploy config, demo mode without sign-in
 - [x] 10. Polish: screenshots, architecture diagram, README walkthrough, v1.0 release
+
+## Phase 2
+
+v1.0 shipped every item above. Phase 2 deepens what a reviewer would probe first: whether the
+AI feedback can be trusted, how the system behaves under load and abuse, and what it takes to
+operate. Numbering continues from v1 so every item keeps a unique number.
+
+- [x] 11. Evaluator calibration: a human-graded golden set of synthetic answers per category, agreement metrics (exact and within-one agreement, MAE, bias, quadratic weighted kappa) per dimension and category, `npm run eval:feedback` against any configured evaluator with Markdown/JSON reports, and a CI gate on the offline heuristic
+- [ ] 12. Feedback budgets and leases: per-user token-bucket rate limit on feedback and regenerate (portable across SQLite and Postgres), a short-lived per-answer evaluation lease so racing requests never pay for two model calls, clear "try again at" UX
+- [ ] 13. Asynchronous feedback: a feedback job table drained by a worker route (Vercel Cron and on-demand), retries with backoff and a dead-letter state, status polling on the review page, so requests no longer wait on the model
+- [ ] 14. Spaced-repetition review queue: schedule questions for re-practice from feedback scores (SM-2-style intervals), "Due for review" on the dashboard, start a session from due questions
+- [ ] 15. Observability: structured JSON logs with request IDs, OpenTelemetry traces around server actions, database queries and LLM calls, token and latency accounting stored with each evaluation
+- [ ] 16. Runnable coding answers: an in-browser JavaScript runner in a Web Worker with a time limit, example tests per coding question in the seed, test results passed to the evaluator as evidence
+- [ ] 17. Question authoring: an admin role, create and edit questions with validation, question versions so past answers keep the prompt they were asked, JSON import/export
+- [ ] 18. Account data rights: export all sessions, answers and feedback as JSON; self-service account deletion with cascade tests on both databases
+- [ ] 19. Performance budgets: Lighthouse CI on key pages, a JavaScript bundle budget, query-count assertions for the history and question-bank pages, documented results
