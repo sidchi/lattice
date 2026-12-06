@@ -241,4 +241,44 @@ describe("requestFeedbackAction", () => {
     );
     expect(evaluator.evaluate).not.toHaveBeenCalled();
   });
+
+  it("says so when another request is already evaluating the answer", async () => {
+    const id = await submitted();
+    const answer = await db.prisma.answer.findFirstOrThrow({ where: { sessionId: id } });
+    await db.prisma.feedbackLease.create({
+      data: { answerId: answer.id, holder: "other-tab", expiresAt: new Date(Date.now() + 60_000) },
+    });
+    vi.mocked(evaluator.evaluate).mockClear();
+
+    await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
+      `NEXT_REDIRECT:/practice/${id}?feedback=in_progress`,
+    );
+    expect(evaluator.evaluate).not.toHaveBeenCalled();
+  });
+
+  it("meters requests with the configured budget and says when to come back", async () => {
+    const id = await submitted();
+    // An empty bucket as of now: with the default policy one token takes three minutes.
+    await db.prisma.feedbackBudget.upsert({
+      where: { userId },
+      create: { userId, tokens: 0, refilledAt: new Date() },
+      update: { tokens: 0, refilledAt: new Date() },
+    });
+    vi.mocked(evaluator.evaluate).mockClear();
+
+    try {
+      const redirected = await requestFeedbackAction(feedbackForm(id)).catch(
+        (error: Error) => error.message,
+      );
+      const url = new URL(String(redirected).replace(/^NEXT_REDIRECT:/, ""), "http://x");
+      expect(url.pathname).toBe(`/practice/${id}`);
+      expect(url.searchParams.get("feedback")).toBe("rate_limited");
+      const wait = Date.parse(url.searchParams.get("retryAt")!) - Date.now();
+      expect(wait).toBeGreaterThan(2 * 60_000);
+      expect(wait).toBeLessThanOrEqual(3 * 60_000);
+      expect(evaluator.evaluate).not.toHaveBeenCalled();
+    } finally {
+      await db.prisma.feedbackBudget.deleteMany({ where: { userId } });
+    }
+  });
 });
