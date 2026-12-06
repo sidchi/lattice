@@ -56,6 +56,7 @@ model User {
   updatedAt     DateTime  @updatedAt
 
   practiceSessions PracticeSession[]
+  feedbackBudget   FeedbackBudget?
 
   @@index([demoExpiresAt])
 }
@@ -136,10 +137,11 @@ model Answer {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  session  PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session       PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   /// Restrict: a question with answers is history and must not silently disappear.
-  question Question        @relation(fields: [questionId], references: [id], onDelete: Restrict)
-  feedback Feedback?
+  question      Question        @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  feedback      Feedback?
+  feedbackLease FeedbackLease?
 
   @@unique([sessionId, questionId])
   @@unique([sessionId, position])
@@ -181,4 +183,31 @@ model FeedbackScore {
 
   @@unique([feedbackId, dimension])
   @@index([dimension])
+}
+
+/// Per-user token bucket that meters feedback evaluations (roadmap item 12). One row per
+/// user, created on first use. `tokens` is the balance as of `refilledAt`; the current
+/// balance is derived from the elapsed time, so nothing has to run on a timer. Writes are
+/// compare-and-set on `version`, which behaves the same on SQLite and Postgres without
+/// row locks or `SELECT ... FOR UPDATE`.
+model FeedbackBudget {
+  userId     String   @id
+  tokens     Float
+  refilledAt DateTime
+  version    Int      @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Short-lived claim on one answer while its feedback is being generated, so racing
+/// requests (two tabs, a double submit) make one model call instead of two. Released when
+/// the evaluation finishes; `expiresAt` lets a crashed request's claim be taken over.
+model FeedbackLease {
+  answerId  String   @id
+  /// Random id of the request holding the lease; only the holder may release it.
+  holder    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  answer Answer @relation(fields: [answerId], references: [id], onDelete: Cascade)
 }

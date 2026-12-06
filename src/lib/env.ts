@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+import type { BucketPolicy } from "./feedback/token-bucket";
+import { MAX_QUESTIONS } from "./practice/limits";
+
 import {
   DEFAULT_DATABASE_URL,
   type DatabaseProvider,
@@ -41,6 +44,18 @@ const serverEnvSchema = z.object({
   LLM_MODEL: z.string().min(1).optional(),
   /** Overrides the provider's API base URL (gateways, OpenAI-compatible servers). */
   LLM_BASE_URL: z.string().url().optional(),
+  /**
+   * Per-user feedback budget (roadmap item 12): the burst size, in answer evaluations. At
+   * least a full session, or a session could never get feedback in one request.
+   */
+  FEEDBACK_BUDGET_CAPACITY: z.coerce
+    .number()
+    .int()
+    .min(MAX_QUESTIONS, `must be at least ${MAX_QUESTIONS}, the most answers in one session`)
+    .max(1_000)
+    .optional(),
+  /** Answer evaluations the budget regains per hour. */
+  FEEDBACK_BUDGET_REFILL_PER_HOUR: z.coerce.number().positive().max(100_000).optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -176,6 +191,20 @@ export function getLlmConfig(env: ServerEnv): LlmConfig | null {
     apiKey: LLM_API_KEY,
     model: LLM_MODEL,
     ...(LLM_BASE_URL && { baseUrl: LLM_BASE_URL }),
+  };
+}
+
+/**
+ * Defaults for the feedback budget: a burst of three full sessions, then one evaluation every
+ * three minutes. Generous for someone practicing, tight enough that a scripted loop against a
+ * paid model costs at most 20 calls an hour per account.
+ */
+export const DEFAULT_FEEDBACK_BUDGET: BucketPolicy = { capacity: 9, refillPerHour: 20 };
+
+export function getFeedbackBudgetPolicy(env: ServerEnv): BucketPolicy {
+  return {
+    capacity: env.FEEDBACK_BUDGET_CAPACITY ?? DEFAULT_FEEDBACK_BUDGET.capacity,
+    refillPerHour: env.FEEDBACK_BUDGET_REFILL_PER_HOUR ?? DEFAULT_FEEDBACK_BUDGET.refillPerHour,
   };
 }
 

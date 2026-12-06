@@ -73,7 +73,7 @@ export default async function PracticeSessionPage({
 
   const feedback = await getSessionFeedback(getPrisma(), user.id, session.id);
   const pending = session.answers.filter((answer) => !feedback.has(answer.id)).length;
-  const status = feedbackStatusMessage(query.feedback);
+  const status = feedbackStatusMessage(query.feedback, { retryAt: query.retryAt, now });
 
   return (
     <main

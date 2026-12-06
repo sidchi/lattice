@@ -14,6 +14,7 @@ import {
 import { HeuristicEvaluator } from "./heuristic";
 import { RUBRICS } from "./rubric";
 import { EMPTY_ANSWER_EVALUATOR_ID, generateSessionFeedback, getSessionFeedback } from "./service";
+import type { BucketPolicy } from "./token-bucket";
 
 let db: TestDatabase;
 let userId: string;
@@ -47,7 +48,8 @@ const DEFAULT_ANSWERS: AnswerSpec[] = [
 async function createSession({
   answers = DEFAULT_ANSWERS,
   inProgress = false,
-}: { answers?: AnswerSpec[]; inProgress?: boolean } = {}) {
+  owner = userId,
+}: { answers?: AnswerSpec[]; inProgress?: boolean; owner?: string } = {}) {
   const questions = await db.prisma.question.findMany({
     where: { slug: { in: answers.map((answer) => answer.question) } },
     select: { id: true, slug: true },
@@ -56,7 +58,7 @@ async function createSession({
   const now = new Date();
   const session = await db.prisma.practiceSession.create({
     data: {
-      userId,
+      userId: owner,
       timeLimitSec: 3_600,
       startedAt: now,
       status: inProgress ? "IN_PROGRESS" : "SUBMITTED",
@@ -242,32 +244,79 @@ describe("generateSessionFeedback", () => {
     expect(view.scores.every((score) => score.score === 1)).toBe(true);
   });
 
-  it("treats a concurrent duplicate request as skipped, never as a second row", async () => {
-    const session = await createSession({ answers: [DEFAULT_ANSWERS[0]!] });
-    // Both requests get past the "already has feedback?" check before either stores, so the
-    // unique constraint on Feedback.answerId is what decides the race.
-    let arrived = 0;
+  /** An evaluator that blocks until released, so a test can act while it is "calling the model". */
+  function blockingEvaluator(score = 3) {
     let release!: () => void;
-    const bothEvaluating = new Promise<void>((resolve) => (release = resolve));
-    const racing = (score: number): AnswerEvaluator => ({
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const running = new Promise<void>((resolve) => (started = resolve));
+    const evaluator: AnswerEvaluator = {
       id: "fake:model-1",
-      evaluate: async (input) => {
-        if (++arrived === 2) release();
-        await bothEvaluating;
+      evaluate: vi.fn(async (input: EvaluationInput) => {
+        started();
+        await gate;
         return evaluationFor(input.question.category, score);
-      },
+      }),
+    };
+    return { evaluator, running, release };
+  }
+
+  it("evaluates an answer once when two requests race for it", async () => {
+    const session = await createSession({ answers: [DEFAULT_ANSWERS[0]!] });
+    const answerId = session.answerIds[0]!;
+    const slow = blockingEvaluator(3);
+
+    const first = generateSessionFeedback(db.prisma, userId, session.id, slow.evaluator);
+    await slow.running;
+
+    // The second request finds the answer leased and does not pay for a duplicate call.
+    const second = fixedEvaluator(5);
+    await expect(
+      generateSessionFeedback(db.prisma, userId, session.id, second.evaluator),
+    ).resolves.toEqual({ ok: true, value: [{ answerId, status: "in_progress" }] });
+    expect(second.evaluator.evaluate).not.toHaveBeenCalled();
+
+    slow.release();
+    await expect(first).resolves.toEqual({ ok: true, value: [{ answerId, status: "created" }] });
+    expect(await db.prisma.feedbackLease.count({ where: { answerId } })).toBe(0);
+
+    // Once the first request is done, a retry sees its result.
+    await expect(
+      generateSessionFeedback(db.prisma, userId, session.id, second.evaluator),
+    ).resolves.toEqual({ ok: true, value: [{ answerId, status: "skipped" }] });
+  });
+
+  it("still relies on the unique constraint if feedback appears mid-evaluation", async () => {
+    // E.g. this request's lease expired during a very slow call and another request stored
+    // feedback in the meantime: the insert loses and reports `skipped`, never a second row.
+    const session = await createSession({ answers: [DEFAULT_ANSWERS[0]!] });
+    const answerId = session.answerIds[0]!;
+    const slow = blockingEvaluator(3);
+
+    const pending = generateSessionFeedback(db.prisma, userId, session.id, slow.evaluator);
+    await slow.running;
+    await db.prisma.feedback.create({
+      data: { answerId, overallScore: 5, summary: "Stored by another request.", evaluator: "x" },
     });
+    slow.release();
 
-    const [a, b] = await Promise.all([
-      generateSessionFeedback(db.prisma, userId, session.id, racing(3)),
-      generateSessionFeedback(db.prisma, userId, session.id, racing(5)),
-    ]);
-
-    expect(arrived).toBe(2);
-    const statuses = [a, b].map((result) => result.ok && result.value[0]!.status).sort();
-    expect(statuses).toEqual(["created", "skipped"]);
-    expect(await db.prisma.feedback.count({ where: { answerId: session.answerIds[0]! } })).toBe(1);
+    await expect(pending).resolves.toEqual({ ok: true, value: [{ answerId, status: "skipped" }] });
+    expect(await db.prisma.feedback.count({ where: { answerId } })).toBe(1);
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("releases every lease it took, even when evaluations fail", async () => {
+    const session = await createSession();
+    const failing: AnswerEvaluator = {
+      id: "fake:model-1",
+      evaluate: async () => {
+        throw new EvaluationError("HTTP 503", "provider_error");
+      },
+    };
+    await generateSessionFeedback(db.prisma, userId, session.id, failing);
+    expect(
+      await db.prisma.feedbackLease.count({ where: { answerId: { in: session.answerIds } } }),
+    ).toBe(0);
   });
 
   it("refuses sessions that are still in progress", async () => {
@@ -312,6 +361,126 @@ describe("generateSessionFeedback", () => {
     const feedback = await getSessionFeedback(db.prisma, userId, session.id);
     expect(feedback.size).toBe(3);
     for (const view of feedback.values()) expect(view.evaluator).toBe("heuristic-v1");
+  });
+});
+
+describe("generateSessionFeedback with a budget", () => {
+  // Three tokens, regaining one an hour: one full session, then a long wait.
+  const POLICY: BucketPolicy = { capacity: 3, refillPerHour: 1 };
+  let emails = 0;
+
+  async function budgetUser(): Promise<string> {
+    emails += 1;
+    return (await db.prisma.user.create({ data: { email: `metered-${emails}@example.com` } })).id;
+  }
+
+  it("charges one token per answer sent to the evaluator; empty answers are free", async () => {
+    const owner = await budgetUser();
+    const session = await createSession({
+      owner,
+      answers: [DEFAULT_ANSWERS[0]!, { question: "two-sum", content: "  " }],
+    });
+    const now = new Date();
+
+    const result = await generateSessionFeedback(
+      db.prisma,
+      owner,
+      session.id,
+      fixedEvaluator().evaluator,
+      { budget: POLICY, now },
+    );
+
+    expect(result.ok && result.value.map((outcome) => outcome.status)).toEqual([
+      "created",
+      "created",
+    ]);
+    const bucket = await db.prisma.feedbackBudget.findUniqueOrThrow({ where: { userId: owner } });
+    expect(bucket.tokens).toBe(2);
+  });
+
+  it("refuses the whole request when the budget is short, and evaluates nothing", async () => {
+    const owner = await budgetUser();
+    const now = new Date();
+    const first = await createSession({ owner });
+    await generateSessionFeedback(db.prisma, owner, first.id, fixedEvaluator().evaluator, {
+      budget: POLICY,
+      now,
+    });
+
+    const second = await createSession({ owner });
+    const { evaluator } = fixedEvaluator();
+    const result = await generateSessionFeedback(db.prisma, owner, second.id, evaluator, {
+      budget: POLICY,
+      now,
+    });
+
+    // Three answers need three tokens; at one an hour that is three hours away.
+    expect(result).toEqual({
+      ok: false,
+      error: "rate_limited",
+      retryAt: new Date(now.getTime() + 3 * 3_600_000),
+    });
+    expect(evaluator.evaluate).not.toHaveBeenCalled();
+    expect(await db.prisma.feedback.count({ where: { answerId: { in: second.answerIds } } })).toBe(
+      0,
+    );
+    // The leases taken before the budget check are given back.
+    expect(
+      await db.prisma.feedbackLease.count({ where: { answerId: { in: second.answerIds } } }),
+    ).toBe(0);
+  });
+
+  it("does not charge for answers that already have feedback", async () => {
+    const owner = await budgetUser();
+    const now = new Date();
+    const session = await createSession({ owner });
+    await generateSessionFeedback(db.prisma, owner, session.id, fixedEvaluator().evaluator, {
+      budget: POLICY,
+      now,
+    });
+
+    // The bucket is empty, but a plain retry has nothing to evaluate, so it is not refused.
+    const again = await generateSessionFeedback(
+      db.prisma,
+      owner,
+      session.id,
+      fixedEvaluator().evaluator,
+      { budget: POLICY, now },
+    );
+    expect(again.ok && again.value.every((outcome) => outcome.status === "skipped")).toBe(true);
+
+    // Regenerating does call the model, so it is metered.
+    const regenerate = await generateSessionFeedback(
+      db.prisma,
+      owner,
+      session.id,
+      fixedEvaluator().evaluator,
+      { budget: POLICY, now, regenerate: true },
+    );
+    expect(regenerate).toMatchObject({ ok: false, error: "rate_limited" });
+  });
+
+  it("does not charge for answers another request is already evaluating", async () => {
+    const owner = await budgetUser();
+    const now = new Date();
+    const session = await createSession({ owner, answers: [DEFAULT_ANSWERS[0]!] });
+    await db.prisma.feedbackLease.create({
+      data: {
+        answerId: session.answerIds[0]!,
+        holder: "another-request",
+        expiresAt: new Date(now.getTime() + 60_000),
+      },
+    });
+
+    const result = await generateSessionFeedback(
+      db.prisma,
+      owner,
+      session.id,
+      fixedEvaluator().evaluator,
+      { budget: POLICY, now },
+    );
+    expect(result.ok && result.value[0]!.status).toBe("in_progress");
+    expect(await db.prisma.feedbackBudget.count({ where: { userId: owner } })).toBe(0);
   });
 });
 

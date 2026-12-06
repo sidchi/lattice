@@ -10,7 +10,9 @@ short summary, and an overall score.
  review page ──"Get feedback"──▶ requestFeedbackAction ──▶ generateSessionFeedback
                                   (requireUser, zod)          │ submitted sessions only, owner-scoped
                                                               │ skip answers that already have feedback
-                                                              ▼ (empty answers: fixed score, no call)
+                                                              │ lease each answer (leased elsewhere → in progress)
+                                                              │ take 1 token per model call from the user's bucket
+                                                              ▼ (empty answers: fixed score, no call, no token)
                          AnswerEvaluator.evaluate(question, answer, rubric)   ×N in parallel
                          ├─ LlmEvaluator ── prompt.ts ──▶ ChatModel ──▶ Anthropic Messages API
                          │      ▲ output.ts: extract JSON,      └─────▶ OpenAI-compatible Chat API
@@ -50,6 +52,21 @@ short summary, and an overall score.
   regenerates. One failed answer doesn't discard the others, and a retry only re-evaluates the
   failures. A failed regenerate keeps the previous feedback. If two requests race, the unique
   `Feedback.answerId` decides: one insert wins and the other reports `skipped`.
+- **One model call per answer at a time.** Before evaluating, a request leases each answer: an
+  `INSERT` into `FeedbackLease`, keyed by answer id, so exactly one racer wins. The loser reports
+  the answer as `in_progress` ("refresh in a moment") instead of paying for a duplicate call.
+  Leases are released in a `finally`; one left behind by a crashed request expires after two
+  minutes (longer than the 90-second evaluation budget) and is taken over with a conditional
+  `UPDATE … WHERE expiresAt <= now`. Release is holder-scoped, so a slow request whose lease
+  was taken over cannot free the new holder's. After leasing, the request re-checks for feedback
+  a racer stored in the meantime, which closes the window between the first check and the lease.
+- **Metered per user.** Every evaluation that reaches the evaluator costs one token from a
+  per-user token bucket (`FeedbackBudget`): a burst of `FEEDBACK_BUDGET_CAPACITY` (default 9,
+  three full sessions), refilling continuously at `FEEDBACK_BUDGET_REFILL_PER_HOUR` (default 20,
+  one every three minutes). Skipped, leased-elsewhere and empty answers are free. A request is
+  charged up front for all its answers or refused as a whole; a refusal consumes nothing and
+  redirects with `?feedback=rate_limited&retryAt=…`, and the page says "try again in about 7
+  minutes". The time is relative, so it reads correctly in every time zone with no client code.
 
 Trade-offs worth discussing:
 
@@ -57,12 +74,27 @@ Trade-offs worth discussing:
   at most three answers). That keeps the architecture to one process and no queue. At real scale
   this becomes a job queue with status polling or streaming, and the idempotent, per-answer
   service is already the shape a worker needs.
-- **Racing duplicate requests can both pay for a model call** even though only one result is
-  stored. A short-lived "evaluating" lease per answer would prevent that; for one user clicking a
-  button, the unique constraint is enough.
-- **Regenerate is not rate-limited** for signed-in users yet. Demo accounts, which anyone can
-  create, never reach the paid model (see [Demo mode](demo-mode.md)); real users still want a
-  per-user budget before a large public launch.
+- **Why a token bucket, and why in the database?** A bucket allows a natural burst (a whole
+  session at once) and then paces at a steady rate, which fixed windows don't: they allow
+  double the limit across a window boundary. The state is two columns, balance and timestamp;
+  the balance is derived from elapsed time, so nothing runs on a timer. It lives in the
+  application database rather than Redis because serverless instances share nothing else and
+  the app has no other infrastructure. The cost is one extra read and write per request, which
+  is noise next to a model call.
+- **Compare-and-set instead of row locks.** The budget is read, recomputed in TypeScript and
+  written back with `UPDATE … WHERE version = ?`; a lost race retries from a fresh read (up to
+  five times, then it fails closed with a one-second retry). That is the same SQL on SQLite and
+  Postgres, holds no lock across application code, and is safe under a pooled connection.
+  `SELECT … FOR UPDATE` would be simpler on Postgres alone but does not exist on SQLite.
+- **Charge before calling, no refunds.** Tokens are taken before the model is called and are
+  not returned if the call fails. A failed call may still have cost money (a timeout after the
+  provider did the work, an invalid reply plus its repair turn), and refunds would let a
+  failing provider be hammered at no cost. The defaults leave room for a few retries.
+- **Demo accounts are metered too**, although they only ever get the free heuristic. It bounds
+  CPU and database writes from accounts anyone can create, and keeps one code path.
+- **Leases are rows, not advisory locks.** Postgres advisory locks are session-scoped, which
+  breaks under transaction-mode poolers (Neon, PgBouncer) and doesn't exist on SQLite. A row
+  with an expiry works everywhere and survives a crashed function without cleanup jobs.
 - **How good are the scores?** Measured, not assumed: [Feedback calibration](feedback-calibration.md)
   runs any evaluator over a hand-graded golden set and reports agreement. The offline heuristic
   is measurably lenient and rewards vocabulary, which is why the UI labels it as keyword coverage.

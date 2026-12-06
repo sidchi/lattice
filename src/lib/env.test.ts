@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { EnvValidationError, getAuthConfig, getLlmConfig, parseServerEnv } from "./env";
+import {
+  DEFAULT_FEEDBACK_BUDGET,
+  EnvValidationError,
+  getAuthConfig,
+  getFeedbackBudgetPolicy,
+  getLlmConfig,
+  parseServerEnv,
+} from "./env";
 
 describe("parseServerEnv", () => {
   it("accepts an empty environment and defaults NODE_ENV", () => {
@@ -191,5 +198,38 @@ describe("LLM configuration", () => {
   it("rejects an unknown provider and a malformed base URL", () => {
     expect(() => parseServerEnv({ ...remote, LLM_PROVIDER: "antropic" })).toThrow(/LLM_PROVIDER/);
     expect(() => parseServerEnv({ ...remote, LLM_BASE_URL: "localhost" })).toThrow(/LLM_BASE_URL/);
+  });
+});
+
+describe("feedback budget", () => {
+  it("defaults to a burst of three sessions and a steady refill", () => {
+    expect(getFeedbackBudgetPolicy(parseServerEnv({}))).toEqual(DEFAULT_FEEDBACK_BUDGET);
+    expect(DEFAULT_FEEDBACK_BUDGET).toEqual({ capacity: 9, refillPerHour: 20 });
+  });
+
+  it("reads overrides from the environment", () => {
+    const env = parseServerEnv({
+      FEEDBACK_BUDGET_CAPACITY: "30",
+      FEEDBACK_BUDGET_REFILL_PER_HOUR: "7.5",
+    });
+    expect(getFeedbackBudgetPolicy(env)).toEqual({ capacity: 30, refillPerHour: 7.5 });
+  });
+
+  it("rejects a capacity smaller than one session, so every session can get feedback", () => {
+    expect(() => parseServerEnv({ FEEDBACK_BUDGET_CAPACITY: "2" })).toThrow(
+      /FEEDBACK_BUDGET_CAPACITY: must be at least 3/,
+    );
+  });
+
+  it.each(["0", "-1", "abc", "Infinity"])("rejects a refill rate of %s", (value) => {
+    expect(() => parseServerEnv({ FEEDBACK_BUDGET_REFILL_PER_HOUR: value })).toThrow(
+      /FEEDBACK_BUDGET_REFILL_PER_HOUR/,
+    );
+  });
+
+  it("rejects a fractional capacity", () => {
+    expect(() => parseServerEnv({ FEEDBACK_BUDGET_CAPACITY: "4.5" })).toThrow(
+      /FEEDBACK_BUDGET_CAPACITY/,
+    );
   });
 });

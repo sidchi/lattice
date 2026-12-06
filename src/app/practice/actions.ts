@@ -4,9 +4,10 @@ import { redirect } from "next/navigation";
 
 import { requireUser } from "@/auth";
 import { getPrisma } from "@/lib/db";
+import { getFeedbackBudgetPolicy, getServerEnv } from "@/lib/env";
 import { getEvaluatorFor } from "@/lib/feedback/factory";
 import { generateSessionFeedback } from "@/lib/feedback/service";
-import { practiceHref, PRACTICE_PATH } from "@/lib/practice/paths";
+import { feedbackStatusHref, practiceHref, PRACTICE_PATH } from "@/lib/practice/paths";
 import {
   answerDraftsSchema,
   parseStartSession,
@@ -84,6 +85,8 @@ export async function submitPracticeAction(
  * Generates rubric feedback for a submitted session, then reloads its review. Answers that
  * already have feedback are skipped unless the form asks to regenerate. Failures come back
  * as `?feedback=` codes so the page can say what happened without losing what succeeded.
+ * Every user, including demo accounts on the free heuristic, is metered by the configured
+ * feedback budget; a refusal carries `retryAt` so the page can say when to come back.
  */
 export async function requestFeedbackAction(form: FormData): Promise<void> {
   const rawId = form.get("sessionId");
@@ -99,13 +102,23 @@ export async function requestFeedbackAction(form: FormData): Promise<void> {
     getEvaluatorFor(user),
     {
       regenerate: form.get("regenerate") === "true",
+      budget: getFeedbackBudgetPolicy(getServerEnv()),
     },
   );
   if (!result.ok) {
-    redirect(result.error === "not_found" ? PRACTICE_PATH : `${href}?feedback=${result.error}`);
+    if (result.error === "not_found") redirect(PRACTICE_PATH);
+    redirect(
+      result.error === "rate_limited"
+        ? feedbackStatusHref(id.data, "rate_limited", { retryAt: result.retryAt })
+        : feedbackStatusHref(id.data, result.error),
+    );
   }
 
-  const failed = result.value.filter((outcome) => outcome.status === "failed").length;
-  if (failed === 0) redirect(href);
-  redirect(`${href}?feedback=${failed === result.value.length ? "failed" : "partial"}`);
+  const count = (status: string) => result.value.filter((o) => o.status === status).length;
+  const failed = count("failed");
+  if (failed > 0) {
+    redirect(feedbackStatusHref(id.data, failed === result.value.length ? "failed" : "partial"));
+  }
+  if (count("in_progress") > 0) redirect(feedbackStatusHref(id.data, "in_progress"));
+  redirect(href);
 }
