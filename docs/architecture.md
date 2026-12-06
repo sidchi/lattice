@@ -77,11 +77,13 @@ sequenceDiagram
     A-->>U: redirect to the read-only review
     U->>A: Get feedback
     A->>S: generateSessionFeedback (skips answers already scored)
-    par each answer
+    S->>DB: lease each answer (INSERT, one winner) — leased elsewhere → "in progress"
+    S->>DB: take N tokens from the user's bucket (compare-and-set) — short → "try again in …"
+    par each leased answer
         S->>E: evaluate(question, answer, rubric)
         E-->>S: per-dimension scores, validated against the rubric
     end
-    S->>DB: Feedback + FeedbackScore rows (unique per answer)
+    S->>DB: Feedback + FeedbackScore rows (unique per answer), release leases
     A-->>U: scores, comments, overall = rubric-weighted mean
 ```
 

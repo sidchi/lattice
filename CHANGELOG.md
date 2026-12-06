@@ -9,6 +9,12 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Feedback budgets and leases**: a per-user token bucket meters answer evaluations
+  (`FEEDBACK_BUDGET_CAPACITY`, `FEEDBACK_BUDGET_REFILL_PER_HOUR`) with compare-and-set updates
+  that behave the same on SQLite and Postgres, and a short-lived lease per answer so racing
+  requests make one model call instead of two. Refusals say when to try again
+  ([design notes](docs/feedback.md)).
+
 - **Feedback calibration**: a hand-graded golden set of synthetic answers (including adversarial
   ones), agreement metrics (exact and within-one agreement, MAE, bias, quadratic weighted kappa)
   per dimension and category, `npm run eval:feedback` for the heuristic or any configured LLM, a
