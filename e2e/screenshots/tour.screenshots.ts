@@ -113,7 +113,9 @@ async function submitAndScore(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Yes, submit" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Session submitted" })).toBeVisible();
   await page.getByRole("button", { name: "Get feedback" }).click();
-  await expect(page.getByRole("region", { name: "Feedback" })).toBeVisible();
+  // Feedback is generated asynchronously; "Regenerate" only returns once every answer has it.
+  await expect(page.getByRole("button", { name: "Regenerate feedback" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Feedback" }).first()).toBeVisible();
 }
 
 test("README screenshot tour", async ({ page, browser, signIn }) => {

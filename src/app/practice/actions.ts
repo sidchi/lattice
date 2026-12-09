@@ -5,8 +5,8 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/auth";
 import { getPrisma } from "@/lib/db";
 import { getFeedbackBudgetPolicy, getServerEnv } from "@/lib/env";
-import { getEvaluatorFor } from "@/lib/feedback/factory";
-import { generateSessionFeedback } from "@/lib/feedback/service";
+import { enqueueSessionFeedback } from "@/lib/feedback/jobs";
+import { kickFeedbackWorker } from "@/app/practice/feedback-worker";
 import { feedbackStatusHref, practiceHref, PRACTICE_PATH } from "@/lib/practice/paths";
 import {
   answerDraftsSchema,
@@ -82,29 +82,22 @@ export async function submitPracticeAction(
 }
 
 /**
- * Generates rubric feedback for a submitted session, then reloads its review. Answers that
- * already have feedback are skipped unless the form asks to regenerate. Failures come back
- * as `?feedback=` codes so the page can say what happened without losing what succeeded.
- * Every user, including demo accounts on the free heuristic, is metered by the configured
- * feedback budget; a refusal carries `retryAt` so the page can say when to come back.
+ * Queues rubric feedback for a submitted session and goes straight back to its review, which
+ * shows progress while a worker evaluates the answers after the response is sent. Answers
+ * that already have feedback are skipped unless the form asks to regenerate. Every user,
+ * including demo accounts on the free heuristic, is metered by the configured feedback
+ * budget; a refusal carries `retryAt` so the page can say when to come back.
  */
 export async function requestFeedbackAction(form: FormData): Promise<void> {
   const rawId = form.get("sessionId");
   const user = await requireUser(practiceHref(String(rawId ?? "")));
   const id = sessionIdSchema.safeParse(rawId);
   if (!id.success) redirect(PRACTICE_PATH);
-  const href = practiceHref(id.data);
 
-  const result = await generateSessionFeedback(
-    getPrisma(),
-    user.id,
-    id.data,
-    getEvaluatorFor(user),
-    {
-      regenerate: form.get("regenerate") === "true",
-      budget: getFeedbackBudgetPolicy(getServerEnv()),
-    },
-  );
+  const result = await enqueueSessionFeedback(getPrisma(), user.id, id.data, {
+    regenerate: form.get("regenerate") === "true",
+    budget: getFeedbackBudgetPolicy(getServerEnv()),
+  });
   if (!result.ok) {
     if (result.error === "not_found") redirect(PRACTICE_PATH);
     redirect(
@@ -114,11 +107,6 @@ export async function requestFeedbackAction(form: FormData): Promise<void> {
     );
   }
 
-  const count = (status: string) => result.value.filter((o) => o.status === status).length;
-  const failed = count("failed");
-  if (failed > 0) {
-    redirect(feedbackStatusHref(id.data, failed === result.value.length ? "failed" : "partial"));
-  }
-  if (count("in_progress") > 0) redirect(feedbackStatusHref(id.data, "in_progress"));
-  redirect(href);
+  if (result.value.some((outcome) => outcome.status === "queued")) kickFeedbackWorker(id.data);
+  redirect(practiceHref(id.data));
 }

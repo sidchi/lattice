@@ -9,6 +9,13 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Asynchronous feedback**: "Get feedback" queues one `FeedbackJob` per answer and returns at
+  once; a worker evaluates them after the response (Next.js `after()`), the review page shows
+  progress and polls until every answer is done, and a daily cron sweep
+  (`/api/cron/feedback-jobs`) drains anything left. Failed attempts retry with jittered
+  exponential backoff and are dead-lettered after four, with a "try again" on the page
+  ([design notes](docs/feedback.md)).
+
 - **Feedback budgets and leases**: a per-user token bucket meters answer evaluations
   (`FEEDBACK_BUDGET_CAPACITY`, `FEEDBACK_BUDGET_REFILL_PER_HOUR`) with compare-and-set updates
   that behave the same on SQLite and Postgres, and a short-lived lease per answer so racing
@@ -20,6 +27,11 @@ notes (see [Releasing](docs/releasing.md)).
   per dimension and category, `npm run eval:feedback` for the heuristic or any configured LLM, a
   committed heuristic report and a CI gate on its agreement
   ([design notes](docs/feedback-calibration.md)).
+
+### Removed
+
+- The `FeedbackLease` table: a feedback job's claim now does what the per-answer lease did. The
+  migration drops it.
 
 ## [1.0.0] - 2026-12-01
 

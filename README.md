@@ -53,7 +53,8 @@ question.
 
 **4. Get rubric feedback.** Each answer is scored 1-5 on every dimension of its category's
 rubric, with a comment per dimension. The overall score is a rubric-weighted mean computed by
-Lattice, not by the model, so it is reproducible.
+Lattice, not by the model, so it is reproducible. Evaluation runs in the background: the page
+shows progress and fills in each answer as it finishes, and failed attempts are retried.
 
 ![Rubric feedback on a submitted answer](docs/screenshots/feedback.png)
 
@@ -75,8 +76,10 @@ flowchart TB
         mw["middleware.ts<br/>cookie-only redirect (Edge)"]
         pages["Server components<br/>/questions · /practice · /history · /dashboard"]
         runner["PracticeRunner (client)<br/>countdown · autosave"]
+        poller["FeedbackProgress (client)<br/>polls while feedback is pending"]
         actions["Server actions<br/>save · submit · request feedback"]
-        routes["Route handlers<br/>/api/auth · /api/health · /api/cron"]
+        routes["Route handlers<br/>/api/auth · /api/health · /api/cron<br/>/practice/:id/feedback (progress)"]
+        worker["Feedback worker<br/>after() the response · cron sweep"]
         lib["src/lib — domain logic, no framework imports<br/>auth · questions · practice · feedback · history · env"]
     end
 
@@ -86,7 +89,12 @@ flowchart TB
 
     browser --> mw --> pages
     pages --> runner
+    pages --> poller
     runner -- "autosave, submit" --> actions
+    poller -- "poll" --> routes
+    actions -. "kick" .-> worker
+    routes -. "kick" .-> worker
+    worker --> lib
     browser --> routes
     pages --> lib
     actions --> lib
@@ -111,7 +119,7 @@ sequence for a practice session and the production deployment diagram.
 | Testing       | Vitest + Testing Library (jsdom), Playwright + axe-core E2E  |
 | Quality gates | ESLint (`next/core-web-vitals`, `next/typescript`), Prettier |
 | CI            | GitHub Actions: lint → types → test → build; Postgres; E2E   |
-| Hosting       | Vercel (`vercel.json`), daily Vercel Cron for demo cleanup   |
+| Hosting       | Vercel (`vercel.json`), daily crons: demo purge, job sweep   |
 
 ## Getting started
 
@@ -199,11 +207,12 @@ src/
   auth.ts         server-side session helpers: getCurrentUser(), requireUser()
   middleware.ts   early redirect for protected routes
   components/     shared UI (auth buttons, question badges, filters, pagination, practice runner,
-                  feedback panel, score trend chart)
+                  feedback panel and progress, score trend chart)
   lib/            framework-agnostic logic: env validation, auth rules, Prisma client and
                   provider selection, demo accounts, cron auth, seed,
                   question bank filters and read model, practice session lifecycle and timer,
-                  feedback (rubric, evaluators, LLM providers, output validation, calibration), history and
+                  feedback (rubric, evaluators, LLM providers, output validation, calibration,
+                  job queue and worker), history and
                   progress (aggregation, chart geometry), changelog parsing for releases
   types/          module augmentation (NextAuth session shape)
   generated/      Prisma client (generated on install, git-ignored)

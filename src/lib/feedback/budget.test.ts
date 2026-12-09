@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
 
-import { consumeFeedbackBudget, MAX_BUDGET_ATTEMPTS } from "./budget";
+import { consumeFeedbackBudget, MAX_BUDGET_ATTEMPTS, refundFeedbackBudget } from "./budget";
 import type { BucketPolicy } from "./token-bucket";
 
 let db: TestDatabase;
@@ -108,5 +108,47 @@ describe("consumeFeedbackBudget", () => {
     await consumeFeedbackBudget(db.prisma, userId, 1, POLICY, { now: T0 });
     await db.prisma.user.delete({ where: { id: userId } });
     expect(await db.prisma.feedbackBudget.count({ where: { userId } })).toBe(0);
+  });
+});
+
+describe("refundFeedbackBudget", () => {
+  it("gives tokens back, capped at capacity, and bumps the version", async () => {
+    const userId = await newUser();
+    await consumeFeedbackBudget(db.prisma, userId, 3, POLICY, { now: T0 });
+
+    expect(await refundFeedbackBudget(db.prisma, userId, 2, POLICY, { now: T0 })).toBe(true);
+    expect(await db.prisma.feedbackBudget.findUniqueOrThrow({ where: { userId } })).toMatchObject({
+      tokens: 2,
+      refilledAt: T0,
+      version: 1,
+    });
+
+    await refundFeedbackBudget(db.prisma, userId, 3, POLICY, { now: T0 });
+    const row = await db.prisma.feedbackBudget.findUniqueOrThrow({ where: { userId } });
+    expect(row.tokens).toBe(POLICY.capacity);
+  });
+
+  it("does nothing for a user who was never charged", async () => {
+    const userId = await newUser();
+    expect(await refundFeedbackBudget(db.prisma, userId, 1, POLICY, { now: T0 })).toBe(true);
+    expect(await db.prisma.feedbackBudget.count({ where: { userId } })).toBe(0);
+  });
+
+  it("gives up after losing every race, leaving the balance untouched", async () => {
+    const userId = await newUser();
+    await consumeFeedbackBudget(db.prisma, userId, 2, POLICY, { now: T0 });
+    const updateMany = vi.fn(async () => ({ count: 0 }));
+    const contended = {
+      feedbackBudget: {
+        findUnique: (args: Parameters<typeof db.prisma.feedbackBudget.findUnique>[0]) =>
+          db.prisma.feedbackBudget.findUnique(args),
+        updateMany,
+      },
+    } as unknown as PrismaClient;
+
+    expect(await refundFeedbackBudget(contended, userId, 1, POLICY, { now: T0 })).toBe(false);
+    expect(updateMany).toHaveBeenCalledTimes(MAX_BUDGET_ATTEMPTS);
+    const row = await db.prisma.feedbackBudget.findUniqueOrThrow({ where: { userId } });
+    expect(row.tokens).toBe(1);
   });
 });

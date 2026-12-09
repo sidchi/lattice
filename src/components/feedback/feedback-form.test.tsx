@@ -22,13 +22,13 @@ describe("FeedbackForm", () => {
     });
   });
 
-  it("disables the button and says it is evaluating while the action runs", async () => {
+  it("disables the button while the action runs", async () => {
     let finish!: () => void;
     const action = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
     render(<FeedbackForm sessionId="s1" regenerate={false} action={action} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Get feedback" }));
-    const button = await screen.findByRole("button", { name: "Evaluating…" });
+    const button = await screen.findByRole("button", { name: "Requesting…" });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("aria-busy", "true");
     expect(action).toHaveBeenCalledOnce();

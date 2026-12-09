@@ -44,6 +44,16 @@ enum PracticeSessionStatus {
   ABANDONED
 }
 
+/// Lifecycle of a feedback job (roadmap item 13). A retry is `QUEUED` with `attempts > 0` and
+/// a future `runAt`; there is no separate state for it.
+enum FeedbackJobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  /// Dead-lettered: every attempt failed. Kept with its last error until re-requested.
+  DEAD
+}
+
 model User {
   id            String    @id @default(cuid())
   email         String    @unique
@@ -137,11 +147,11 @@ model Answer {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  session       PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session     PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   /// Restrict: a question with answers is history and must not silently disappear.
-  question      Question        @relation(fields: [questionId], references: [id], onDelete: Restrict)
-  feedback      Feedback?
-  feedbackLease FeedbackLease?
+  question    Question        @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  feedback    Feedback?
+  feedbackJob FeedbackJob?
 
   @@unique([sessionId, questionId])
   @@unique([sessionId, position])
@@ -199,15 +209,39 @@ model FeedbackBudget {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
-/// Short-lived claim on one answer while its feedback is being generated, so racing
-/// requests (two tabs, a double submit) make one model call instead of two. Released when
-/// the evaluation finishes; `expiresAt` lets a crashed request's claim be taken over.
-model FeedbackLease {
-  answerId  String   @id
-  /// Random id of the request holding the lease; only the holder may release it.
-  holder    String
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+/// The work item that produces one answer's feedback (roadmap item 13). Requesting feedback
+/// enqueues a job and returns; a worker claims due jobs, calls the evaluator and stores the
+/// result. One row per answer, reused across requests: re-requesting feedback resets a
+/// finished (`SUCCEEDED` or `DEAD`) job to `QUEUED`, and an active one is left alone, so the
+/// unique `answerId` is also what keeps two requests from evaluating an answer twice.
+///
+/// A claim is a conditional update that sets `RUNNING`, `lockedBy` and `lockedUntil`; a worker
+/// that dies mid-job leaves a lock that expires and is taken over, like the per-answer lease
+/// this table replaced.
+model FeedbackJob {
+  id          String            @id @default(cuid())
+  answerId    String            @unique
+  status      FeedbackJobStatus @default(QUEUED)
+  /// Replace existing feedback when the job succeeds (the user asked to regenerate).
+  regenerate  Boolean           @default(false)
+  /// Attempts started so far, including one in progress.
+  attempts    Int               @default(0)
+  /// Earliest moment the next attempt may start: now when enqueued, later after a failure.
+  runAt       DateTime
+  /// Random id of the worker holding the job while `RUNNING`.
+  lockedBy    String?
+  /// When a `RUNNING` job's claim lapses and another worker may take it over.
+  lockedUntil DateTime?
+  /// Why the last attempt failed. Operator-facing only; users see a generic message.
+  lastError   String?
+  enqueuedAt  DateTime
+  /// When the job reached `SUCCEEDED` or `DEAD`.
+  finishedAt  DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
 
   answer Answer @relation(fields: [answerId], references: [id], onDelete: Cascade)
+
+  /// The worker's "what is due" scan.
+  @@index([status, runAt])
 }
