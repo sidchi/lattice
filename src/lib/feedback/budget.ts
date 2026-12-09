@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { isUniqueViolation } from "@/lib/db-errors";
 
-import { type BucketPolicy, fullBucket, take } from "./token-bucket";
+import { type BucketPolicy, fullBucket, give, take } from "./token-bucket";
 
 /**
  * Persistent per-user feedback budget: a token bucket stored in `FeedbackBudget`.
@@ -62,4 +62,35 @@ export async function consumeFeedbackBudget(
     if (count === 1) return { ok: true };
   }
   return { ok: false, available: 0, retryAt: new Date(now.getTime() + CONTENTION_RETRY_MS) };
+}
+
+/**
+ * Gives `amount` tokens back to `userId`'s bucket, capped at capacity. Only for charges whose
+ * work never started: a request that paid for an answer and then lost the race to enqueue it
+ * (another request's job got there first). Failed model calls are never refunded; see
+ * docs/feedback.md. Returns false if the refund lost every optimistic race, in which case the
+ * user is short a token until the bucket refills: failing toward less budget, never more.
+ */
+export async function refundFeedbackBudget(
+  prisma: PrismaClient,
+  userId: string,
+  amount: number,
+  policy: BucketPolicy,
+  { now = new Date() }: { now?: Date } = {},
+): Promise<boolean> {
+  if (amount === 0) return true;
+  for (let attempt = 0; attempt < MAX_BUDGET_ATTEMPTS; attempt++) {
+    const row = await prisma.feedbackBudget.findUnique({
+      where: { userId },
+      select: { tokens: true, refilledAt: true, version: true },
+    });
+    // No row means nothing was ever charged (or the user is gone): nothing to give back.
+    if (!row) return true;
+    const { count } = await prisma.feedbackBudget.updateMany({
+      where: { userId, version: row.version },
+      data: { ...give(row, policy, amount, now), version: { increment: 1 } },
+    });
+    if (count === 1) return true;
+  }
+  return false;
 }

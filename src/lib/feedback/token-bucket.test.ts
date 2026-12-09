@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { assertValidPolicy, balanceAt, type BucketPolicy, fullBucket, take } from "./token-bucket";
+import {
+  assertValidPolicy,
+  balanceAt,
+  type BucketPolicy,
+  fullBucket,
+  give,
+  take,
+} from "./token-bucket";
 
 const POLICY: BucketPolicy = { capacity: 6, refillPerHour: 12 }; // one token every 5 minutes
 const T0 = new Date("2026-12-06T12:00:00.000Z");
@@ -69,6 +76,32 @@ describe("take", () => {
     expect(() => take(state, POLICY, -1, T0)).toThrow(RangeError);
     expect(() => take(state, POLICY, 1.5, T0)).toThrow(RangeError);
     expect(() => take(state, POLICY, 7, T0)).toThrow(/can never fit/);
+  });
+});
+
+describe("give", () => {
+  it("adds tokens on top of what accrued, and stamps the time", () => {
+    const state = { tokens: 1, refilledAt: T0 };
+    // One token accrues in five minutes; giving two more makes four.
+    expect(give(state, POLICY, 2, minutes(5))).toEqual({ tokens: 4, refilledAt: minutes(5) });
+  });
+
+  it("never fills the bucket past capacity", () => {
+    expect(give({ tokens: 5, refilledAt: T0 }, POLICY, 3, T0)).toEqual({
+      tokens: 6,
+      refilledAt: T0,
+    });
+  });
+
+  it("undoes a take at the same instant exactly", () => {
+    const taken = take(fullBucket(POLICY, T0), POLICY, 3, T0);
+    if (!taken.ok) throw new Error("expected the take to succeed");
+    expect(give(taken.state, POLICY, 3, T0)).toEqual(fullBucket(POLICY, T0));
+  });
+
+  it("rejects negative and fractional amounts", () => {
+    expect(() => give(fullBucket(POLICY, T0), POLICY, -1, T0)).toThrow(RangeError);
+    expect(() => give(fullBucket(POLICY, T0), POLICY, 0.5, T0)).toThrow(RangeError);
   });
 });
 

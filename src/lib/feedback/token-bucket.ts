@@ -85,3 +85,22 @@ export function take(
     retryAt: new Date(now.getTime() + waitMs),
   };
 }
+
+/**
+ * Returns `amount` tokens to the bucket at `now`, capped at capacity. Used only to undo a
+ * charge for work that never started (see refundFeedbackBudget), never for a failed call.
+ */
+export function give(
+  state: BucketState,
+  policy: BucketPolicy,
+  amount: number,
+  now: Date,
+): BucketState {
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new RangeError(`Amount must be a non-negative integer, got ${amount}`);
+  }
+  return {
+    tokens: Math.min(policy.capacity, balanceAt(state, policy, now) + amount),
+    refilledAt: now,
+  };
+}
