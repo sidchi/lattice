@@ -4,9 +4,10 @@
 
 Lattice is one Next.js 15 application: server components render every page, server actions
 and route handlers are the only write paths, and everything with a rule in it lives in
-framework-agnostic modules under `src/lib`. There is no separate API server, queue or cache.
-That is deliberate for a single-user practice tool, and each place where scale would change
-the design is called out in the per-feature docs.
+framework-agnostic modules under `src/lib`. There is no separate API server, message broker or cache:
+feedback runs asynchronously from a job table in the same database (see
+[Answer feedback](feedback.md)). That is deliberate for a single-user practice tool, and each
+place where scale would change the design is called out in the per-feature docs.
 
 ## Components
 
@@ -18,8 +19,10 @@ flowchart TB
         mw["middleware.ts<br/>cookie-only redirect (Edge)"]
         pages["Server components<br/>/questions · /practice · /history · /dashboard"]
         runner["PracticeRunner (client)<br/>countdown · autosave"]
+        poller["FeedbackProgress (client)<br/>polls while feedback is pending"]
         actions["Server actions<br/>save · submit · request feedback"]
-        routes["Route handlers<br/>/api/auth · /api/health · /api/cron"]
+        routes["Route handlers<br/>/api/auth · /api/health · /api/cron<br/>/practice/:id/feedback (progress)"]
+        worker["Feedback worker<br/>after() the response · cron sweep"]
         lib["src/lib — domain logic, no framework imports<br/>auth · questions · practice · feedback · history · env"]
     end
 
@@ -29,7 +32,12 @@ flowchart TB
 
     browser --> mw --> pages
     pages --> runner
+    pages --> poller
     runner -- "autosave, submit" --> actions
+    poller -- "poll" --> routes
+    actions -. "kick" .-> worker
+    routes -. "kick" .-> worker
+    worker --> lib
     browser --> routes
     pages --> lib
     actions --> lib
@@ -76,15 +84,20 @@ sequenceDiagram
     A->>S: submitSession — UPDATE … WHERE status = IN_PROGRESS (one-way, idempotent)
     A-->>U: redirect to the read-only review
     U->>A: Get feedback
-    A->>S: generateSessionFeedback (skips answers already scored)
-    S->>DB: lease each answer (INSERT, one winner) — leased elsewhere → "in progress"
+    A->>S: enqueueSessionFeedback (skips answers already scored or already queued)
     S->>DB: take N tokens from the user's bucket (compare-and-set) — short → "try again in …"
-    par each leased answer
+    S->>DB: one FeedbackJob per answer: INSERT, or reset a finished one (one winner)
+    A-->>U: redirect to the review at once: "Generating feedback…"
+    Note over A,S: after the response (Next.js after)
+    par each due job, claimed with UPDATE … WHERE due (one winner)
         S->>E: evaluate(question, answer, rubric)
         E-->>S: per-dimension scores, validated against the rubric
+        S->>DB: Feedback + FeedbackScore rows, job SUCCEEDED (or retry with backoff, or DEAD)
     end
-    S->>DB: Feedback + FeedbackScore rows (unique per answer), release leases
-    A-->>U: scores, comments, overall = rubric-weighted mean
+    loop every 1.5 s while anything is pending
+        R->>A: GET /practice/:id/feedback (progress; kicks due retries)
+    end
+    R-->>U: page refreshes as answers finish: scores, comments, overall
 ```
 
 Details and trade-offs: [Practice sessions](practice-sessions.md),
@@ -99,7 +112,7 @@ flowchart LR
     subgraph vercel["Vercel"]
         fn["Next.js serverless functions<br/>pg pool of 5 per instance"]
         edge["Edge middleware"]
-        cron["Vercel Cron (daily)"]
+        cron["Vercel Cron (daily)<br/>demo purge · feedback sweep"]
     end
 
     subgraph pg["Postgres (e.g. Neon)"]

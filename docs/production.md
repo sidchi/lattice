@@ -48,7 +48,9 @@ Production runs on Postgres. Both run the same Prisma models.
    `https://<your-domain>/api/auth/callback/google` as a redirect URI.
 3. Deploy. `vercel.json` runs `npm run vercel-build`: `prisma generate`, `prisma migrate
 deploy`, `prisma db seed` (idempotent upserts), then `next build`. It also schedules the
-   daily demo cleanup.
+   daily crons: demo cleanup and the feedback job sweep. On a paid plan, run
+   `/api/cron/feedback-jobs` every minute instead, so retries nobody is watching don't wait a
+   day (see [Answer feedback](feedback.md)).
 
 Other production settings: baseline security headers on every response (`next.config.ts`:
 no framing, `nosniff`, a strict referrer policy, camera/mic/location off). NextAuth trusts
