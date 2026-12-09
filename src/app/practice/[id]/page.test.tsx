@@ -4,7 +4,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { requireUser } from "@/auth";
 import { getPrisma } from "@/lib/db";
-import { generateSessionFeedback } from "@/lib/feedback/service";
+import { enqueueSessionFeedback } from "@/lib/feedback/jobs";
+import { kickFeedbackWorker } from "@/app/practice/feedback-worker";
+import { MAX_ATTEMPTS, runFeedbackJobs } from "@/lib/feedback/worker";
 import { saveProgress, startSession, submitSession } from "@/lib/practice/service";
 import { seedQuestionBank } from "@/lib/seed/seed";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
@@ -22,10 +24,12 @@ vi.mock(import("@/lib/db"), async (importOriginal) => ({
   ...(await importOriginal()),
   getPrisma: vi.fn(),
 }));
+vi.mock("@/app/practice/feedback-worker", () => ({ kickFeedbackWorker: vi.fn() }));
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
+  useRouter: () => ({ refresh: vi.fn() }),
 }));
 
 let db: TestDatabase;
@@ -42,6 +46,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  vi.mocked(kickFeedbackWorker).mockClear();
   vi.mocked(getPrisma).mockReturnValue(db.prisma);
   vi.mocked(requireUser).mockResolvedValue({
     id: userId,
@@ -65,6 +70,18 @@ async function newSession(now?: Date): Promise<string> {
 
 const page = (id: string, query: Record<string, string> = {}) =>
   PracticeSessionPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve(query) });
+
+/** Stores feedback for every answer of a session, through the real queue and worker. */
+async function withFeedback(id: string) {
+  await enqueueSessionFeedback(db.prisma, userId, id);
+  await runFeedbackJobs(db.prisma, {
+    sessionId: id,
+    evaluatorFor: () => ({
+      id: "anthropic:test-model",
+      evaluate: async (input) => evaluationFor(input.question.category, 4, "Good structure."),
+    }),
+  });
+}
 
 async function submittedSession(content = "Sliding window counters"): Promise<string> {
   const id = await newSession();
@@ -135,14 +152,13 @@ describe("PracticeSessionPage", () => {
     expect(screen.getByText("No feedback yet.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Feedback" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(kickFeedbackWorker).not.toHaveBeenCalled();
   });
 
   it("shows stored feedback and offers to regenerate it", async () => {
     const id = await submittedSession();
-    await generateSessionFeedback(db.prisma, userId, id, {
-      id: "anthropic:test-model",
-      evaluate: async (input) => evaluationFor(input.question.category, 4, "Good structure."),
-    });
+    await withFeedback(id);
     render(await page(id));
 
     const panel = screen.getByRole("region", { name: "Feedback" });
@@ -153,10 +169,73 @@ describe("PracticeSessionPage", () => {
     expect(screen.queryByText("No feedback yet.")).not.toBeInTheDocument();
   });
 
-  it("explains a failed feedback request", async () => {
+  it("shows progress instead of the button while feedback is pending, and kicks the worker", async () => {
     const id = await submittedSession();
-    render(await page(id, { feedback: "failed" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("couldn't be generated");
+    await enqueueSessionFeedback(db.prisma, userId, id);
+    render(await page(id));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Generating feedback for 1 answer…");
+    expect(screen.getByText("Queued for feedback…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /feedback/ })).not.toBeInTheDocument();
+    expect(kickFeedbackWorker).toHaveBeenCalledExactlyOnceWith(id);
+  });
+
+  it("keeps showing the previous feedback while it is regenerated", async () => {
+    const id = await submittedSession();
+    await withFeedback(id);
+    await enqueueSessionFeedback(db.prisma, userId, id, { regenerate: true });
+    await db.prisma.feedbackJob.updateMany({
+      where: { answer: { sessionId: id } },
+      data: { status: "RUNNING", attempts: 1, lockedUntil: new Date(Date.now() + 60_000) },
+    });
+    render(await page(id));
+
+    expect(screen.getByText("Regenerating…")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Feedback" })).toHaveTextContent("Overall 4/5");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+  });
+
+  it("says when a failed attempt will be retried", async () => {
+    const id = await submittedSession();
+    await enqueueSessionFeedback(db.prisma, userId, id);
+    await db.prisma.feedbackJob.updateMany({
+      where: { answer: { sessionId: id } },
+      data: { attempts: 1, runAt: new Date(Date.now() + 50_000), lastError: "boom" },
+    });
+    render(await page(id));
+
+    expect(
+      screen.getByText(
+        `The last attempt failed; trying again in less than a minute (attempt 2 of ${MAX_ATTEMPTS}).`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("offers to try again once every attempt has failed", async () => {
+    const id = await submittedSession();
+    await enqueueSessionFeedback(db.prisma, userId, id);
+    await db.prisma.feedbackJob.updateMany({
+      where: { answer: { sessionId: id } },
+      data: { status: "DEAD", attempts: MAX_ATTEMPTS, lastError: "EvaluationError: HTTP 503" },
+    });
+    render(await page(id));
+
+    expect(
+      screen.getByText(`Feedback couldn't be generated after ${MAX_ATTEMPTS} attempts.`, {
+        exact: false,
+      }),
+    ).toBeInTheDocument();
+    // The operator-facing error never reaches the page.
+    expect(screen.queryByText(/HTTP 503/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Get feedback" })).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(kickFeedbackWorker).not.toHaveBeenCalled();
+  });
+
+  it("explains a rate-limited feedback request", async () => {
+    const id = await submittedSession();
+    render(await page(id, { feedback: "rate_limited" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("used your feedback budget");
   });
 
   it("ignores unknown feedback codes", async () => {

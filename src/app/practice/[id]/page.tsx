@@ -6,12 +6,21 @@ import { requireUser } from "@/auth";
 import { DemoBanner } from "@/components/auth/demo-banner";
 import { FeedbackForm } from "@/components/feedback/feedback-form";
 import { FeedbackPanel } from "@/components/feedback/feedback-panel";
+import { FeedbackProgress } from "@/components/feedback/feedback-progress";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
 import { PracticeRunner } from "@/components/practice/practice-runner";
 import { QuestionBadges } from "@/components/questions/question-badges";
 import { getPrisma } from "@/lib/db";
+import { type AnswerFeedbackProgress, getFeedbackProgress } from "@/lib/feedback/jobs";
+import { kickFeedbackWorker } from "@/app/practice/feedback-worker";
 import { getSessionFeedback } from "@/lib/feedback/service";
-import { feedbackStatusMessage, PRACTICE_PATH, practiceHref } from "@/lib/practice/paths";
+import { MAX_ATTEMPTS } from "@/lib/feedback/worker";
+import {
+  feedbackStatusMessage,
+  formatRetryIn,
+  PRACTICE_PATH,
+  practiceHref,
+} from "@/lib/practice/paths";
 import { getSession } from "@/lib/practice/service";
 import { formatTimeSpent } from "@/lib/practice/timer";
 import { formatTimeLimit } from "@/lib/questions/filters";
@@ -24,9 +33,38 @@ type Params = { id: string };
 type SearchParams = Record<string, string | string[] | undefined>;
 
 /**
+ * Where an answer's feedback stands, in words, or `null` when the feedback panel (or nothing
+ * yet requested) says it all.
+ */
+function progressNote(
+  progress: AnswerFeedbackProgress | undefined,
+  hasFeedback: boolean,
+  now: Date,
+): string | null {
+  switch (progress?.state) {
+    case "queued":
+      return hasFeedback ? "Queued to regenerate…" : "Queued for feedback…";
+    case "running":
+      return hasFeedback ? "Regenerating…" : "Evaluating…";
+    case "retrying": {
+      const wait = (progress.nextAttemptAt?.getTime() ?? now.getTime()) - now.getTime();
+      const when = wait > 0 ? formatRetryIn(wait) : "shortly";
+      return `The last attempt failed; trying again ${when} (attempt ${progress.attempts + 1} of ${MAX_ATTEMPTS}).`;
+    }
+    case "failed":
+      return hasFeedback
+        ? `Regenerating failed after ${MAX_ATTEMPTS} attempts; this is the previous feedback.`
+        : `Feedback couldn't be generated after ${MAX_ATTEMPTS} attempts. Try again in a few minutes.`;
+    default:
+      return hasFeedback ? null : "No feedback yet.";
+  }
+}
+
+/**
  * One practice session. While in progress it renders the timed runner; once submitted (or
  * expired, which the service finalizes on load) it renders a read-only review with rubric
- * feedback per answer, generated on request.
+ * feedback per answer. Feedback is generated asynchronously: while jobs are pending the page
+ * shows progress, polls, and kicks the session's worker so due retries run.
  */
 export default async function PracticeSessionPage({
   params,
@@ -71,9 +109,21 @@ export default async function PracticeSessionPage({
     );
   }
 
-  const feedback = await getSessionFeedback(getPrisma(), user.id, session.id);
-  const pending = session.answers.filter((answer) => !feedback.has(answer.id)).length;
+  const [feedback, progress] = await Promise.all([
+    getSessionFeedback(getPrisma(), user.id, session.id),
+    getFeedbackProgress(getPrisma(), user.id, session.id),
+  ]);
+  const progressById = new Map(progress?.answers.map((entry) => [entry.answerId, entry]));
+  const pending = progress?.pending ?? 0;
+  const missing = session.answers.filter((answer) => !feedback.has(answer.id)).length;
   const status = feedbackStatusMessage(query.feedback, { retryAt: query.retryAt, now });
+  const notes = new Map(
+    session.answers.map((answer) => [
+      answer.id,
+      progressNote(progressById.get(answer.id), feedback.has(answer.id), now),
+    ]),
+  );
+  if (pending > 0) kickFeedbackWorker(session.id);
 
   return (
     <main
@@ -90,7 +140,7 @@ export default async function PracticeSessionPage({
         </Link>
         <h1 className="text-3xl font-bold tracking-tight">Session submitted</h1>
         <p className="text-muted">
-          {pending === 0
+          {missing === 0
             ? "Each answer is scored 1-5 on the rubric an interviewer would use for its category."
             : "Review what you wrote, then get rubric-based feedback on each answer."}
         </p>
@@ -99,13 +149,17 @@ export default async function PracticeSessionPage({
             {status}
           </p>
         )}
-        <div>
-          <FeedbackForm
-            sessionId={session.id}
-            regenerate={pending === 0}
-            action={requestFeedbackAction}
-          />
-        </div>
+        {pending > 0 && progress ? (
+          <FeedbackProgress sessionId={session.id} initial={progress} />
+        ) : (
+          <div>
+            <FeedbackForm
+              sessionId={session.id}
+              regenerate={missing === 0}
+              action={requestFeedbackAction}
+            />
+          </div>
+        )}
       </header>
       <DemoBanner expiresAt={user.demoExpiresAt} />
 
@@ -130,11 +184,8 @@ export default async function PracticeSessionPage({
             ) : (
               <p className="text-muted italic">No answer written.</p>
             )}
-            {feedback.has(answer.id) ? (
-              <FeedbackPanel feedback={feedback.get(answer.id)!} />
-            ) : (
-              <p className="text-muted text-sm">No feedback yet.</p>
-            )}
+            {notes.get(answer.id) && <p className="text-muted text-sm">{notes.get(answer.id)}</p>}
+            {feedback.has(answer.id) && <FeedbackPanel feedback={feedback.get(answer.id)!} />}
           </li>
         ))}
       </ol>

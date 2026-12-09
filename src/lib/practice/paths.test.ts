@@ -39,27 +39,25 @@ describe("startErrorMessage", () => {
 
 describe("feedbackStatusMessage", () => {
   it("maps known codes and ignores everything else", () => {
-    expect(feedbackStatusMessage("partial")).toMatch(/some answers/);
-    expect(feedbackStatusMessage(["failed"])).toMatch(/Try again in a moment/);
-    expect(feedbackStatusMessage("not_submitted")).toMatch(/once the session is submitted/);
+    expect(feedbackStatusMessage(["not_submitted"])).toMatch(/once the session is submitted/);
+    // Codes from before feedback became asynchronous are no longer produced: old links
+    // render no message rather than a stale one.
+    expect(feedbackStatusMessage("failed")).toBeNull();
+    expect(feedbackStatusMessage("in_progress")).toBeNull();
     expect(feedbackStatusMessage(undefined)).toBeNull();
     expect(feedbackStatusMessage("toString")).toBeNull();
   });
 });
 
-describe("feedback rate limiting and leases", () => {
+describe("feedback rate limiting", () => {
   const now = new Date("2026-12-06T12:00:00.000Z");
   const inMinutes = (n: number) => new Date(now.getTime() + n * 60_000).toISOString();
 
   it("puts the outcome and the retry time in the review URL", () => {
-    expect(feedbackStatusHref("cm1", "in_progress")).toBe("/practice/cm1?feedback=in_progress");
+    expect(feedbackStatusHref("cm1", "not_submitted")).toBe("/practice/cm1?feedback=not_submitted");
     expect(feedbackStatusHref("cm1", "rate_limited", { retryAt: new Date(inMinutes(7)) })).toBe(
       "/practice/cm1?feedback=rate_limited&retryAt=2026-12-06T12%3A07%3A00.000Z",
     );
-  });
-
-  it("explains a lease held by another request", () => {
-    expect(feedbackStatusMessage("in_progress")).toMatch(/already being generated/);
   });
 
   it("says when to try again, relative to now", () => {

@@ -4,11 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { requireUser } from "@/auth";
 import { getPrisma } from "@/lib/db";
-import type { AnswerEvaluator } from "@/lib/feedback/evaluator";
-import { getEvaluatorFor } from "@/lib/feedback/factory";
+import { kickFeedbackWorker } from "@/app/practice/feedback-worker";
+import { runFeedbackJobs } from "@/lib/feedback/worker";
 import { seedQuestionBank } from "@/lib/seed/seed";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
-import { evaluationFor } from "@/test/feedback";
+import { fixedEvaluator } from "@/test/feedback";
 
 import {
   requestFeedbackAction,
@@ -22,7 +22,7 @@ vi.mock(import("@/lib/db"), async (importOriginal) => ({
   ...(await importOriginal()),
   getPrisma: vi.fn(),
 }));
-vi.mock("@/lib/feedback/factory", () => ({ getEvaluatorFor: vi.fn() }));
+vi.mock("@/app/practice/feedback-worker", () => ({ kickFeedbackWorker: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -157,14 +157,13 @@ describe("savePracticeAction / submitPracticeAction", () => {
 });
 
 describe("requestFeedbackAction", () => {
-  const evaluator: AnswerEvaluator = {
-    id: "fake:model-1",
-    evaluate: vi.fn(async (input) => evaluationFor(input.question.category, 4)),
-  };
+  const evaluator = fixedEvaluator(4).evaluator;
+  const drain = (sessionId: string) =>
+    runFeedbackJobs(db.prisma, { sessionId, evaluatorFor: () => evaluator });
 
   beforeEach(() => {
-    vi.mocked(getEvaluatorFor).mockReturnValue(evaluator);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(kickFeedbackWorker).mockClear();
+    evaluator.evaluate.mockClear();
   });
 
   async function submitted(): Promise<string> {
@@ -180,15 +179,21 @@ describe("requestFeedbackAction", () => {
 
   const feedbackForm = (id: string, regenerate = false) =>
     form({ sessionId: id, ...(regenerate && { regenerate: "true" }) });
+  const job = (sessionId: string) =>
+    db.prisma.feedbackJob.findFirstOrThrow({ where: { answer: { sessionId } } });
 
-  it("generates feedback with the configured evaluator and reloads the review", async () => {
+  it("queues feedback, kicks the worker and goes straight back to the review", async () => {
     const id = await submitted();
     await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
-      `NEXT_REDIRECT:/practice/${id}`,
+      new RegExp(`^NEXT_REDIRECT:/practice/${id}$`),
     );
     expect(requireUser).toHaveBeenLastCalledWith(`/practice/${id}`);
-    // The evaluator is chosen per user, so demo accounts can be kept off paid models.
-    expect(getEvaluatorFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: userId }));
+    expect(kickFeedbackWorker).toHaveBeenCalledExactlyOnceWith(id);
+    // Nothing was evaluated during the request.
+    expect(evaluator.evaluate).not.toHaveBeenCalled();
+    expect(await job(id)).toMatchObject({ status: "QUEUED", regenerate: false });
+
+    await drain(id);
     const feedback = await db.prisma.feedback.findFirstOrThrow({
       where: { answer: { sessionId: id } },
     });
@@ -198,20 +203,30 @@ describe("requestFeedbackAction", () => {
   it("regenerates only when the form asks to", async () => {
     const id = await submitted();
     await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(/NEXT_REDIRECT/);
-    vi.mocked(evaluator.evaluate).mockClear();
+    await drain(id);
+    vi.mocked(kickFeedbackWorker).mockClear();
 
+    // Everything has feedback: nothing to queue, nothing to kick.
     await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(/NEXT_REDIRECT/);
-    expect(evaluator.evaluate).not.toHaveBeenCalled();
+    expect(kickFeedbackWorker).not.toHaveBeenCalled();
+    expect(await job(id)).toMatchObject({ status: "SUCCEEDED" });
+
     await expect(requestFeedbackAction(feedbackForm(id, true))).rejects.toThrow(/NEXT_REDIRECT/);
-    expect(evaluator.evaluate).toHaveBeenCalledOnce();
+    expect(kickFeedbackWorker).toHaveBeenCalledOnce();
+    expect(await job(id)).toMatchObject({ status: "QUEUED", regenerate: true });
   });
 
-  it("reports a failed evaluation on the review page", async () => {
+  it("does not queue a second job while one is pending", async () => {
     const id = await submitted();
-    vi.mocked(evaluator.evaluate).mockRejectedValueOnce(new Error("provider down"));
-    await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
-      `NEXT_REDIRECT:/practice/${id}?feedback=failed`,
+    await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(/NEXT_REDIRECT/);
+    vi.mocked(kickFeedbackWorker).mockClear();
+
+    await expect(requestFeedbackAction(feedbackForm(id, true))).rejects.toThrow(
+      new RegExp(`^NEXT_REDIRECT:/practice/${id}$`),
     );
+    expect(kickFeedbackWorker).not.toHaveBeenCalled();
+    expect(await db.prisma.feedbackJob.count({ where: { answer: { sessionId: id } } })).toBe(1);
+    expect(await job(id)).toMatchObject({ regenerate: false });
   });
 
   it("refuses a session that is still in progress", async () => {
@@ -219,6 +234,7 @@ describe("requestFeedbackAction", () => {
     await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
       `NEXT_REDIRECT:/practice/${id}?feedback=not_submitted`,
     );
+    expect(kickFeedbackWorker).not.toHaveBeenCalled();
   });
 
   it("sends missing, malformed and foreign session ids to the practice page", async () => {
@@ -239,21 +255,8 @@ describe("requestFeedbackAction", () => {
     await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
       /^NEXT_REDIRECT:\/practice$/,
     );
-    expect(evaluator.evaluate).not.toHaveBeenCalled();
-  });
-
-  it("says so when another request is already evaluating the answer", async () => {
-    const id = await submitted();
-    const answer = await db.prisma.answer.findFirstOrThrow({ where: { sessionId: id } });
-    await db.prisma.feedbackLease.create({
-      data: { answerId: answer.id, holder: "other-tab", expiresAt: new Date(Date.now() + 60_000) },
-    });
-    vi.mocked(evaluator.evaluate).mockClear();
-
-    await expect(requestFeedbackAction(feedbackForm(id))).rejects.toThrow(
-      `NEXT_REDIRECT:/practice/${id}?feedback=in_progress`,
-    );
-    expect(evaluator.evaluate).not.toHaveBeenCalled();
+    expect(await db.prisma.feedbackJob.count({ where: { answer: { sessionId: id } } })).toBe(0);
+    expect(kickFeedbackWorker).not.toHaveBeenCalled();
   });
 
   it("meters requests with the configured budget and says when to come back", async () => {
@@ -264,7 +267,6 @@ describe("requestFeedbackAction", () => {
       create: { userId, tokens: 0, refilledAt: new Date() },
       update: { tokens: 0, refilledAt: new Date() },
     });
-    vi.mocked(evaluator.evaluate).mockClear();
 
     try {
       const redirected = await requestFeedbackAction(feedbackForm(id)).catch(
@@ -276,7 +278,8 @@ describe("requestFeedbackAction", () => {
       const wait = Date.parse(url.searchParams.get("retryAt")!) - Date.now();
       expect(wait).toBeGreaterThan(2 * 60_000);
       expect(wait).toBeLessThanOrEqual(3 * 60_000);
-      expect(evaluator.evaluate).not.toHaveBeenCalled();
+      expect(await db.prisma.feedbackJob.count({ where: { answer: { sessionId: id } } })).toBe(0);
+      expect(kickFeedbackWorker).not.toHaveBeenCalled();
     } finally {
       await db.prisma.feedbackBudget.deleteMany({ where: { userId } });
     }

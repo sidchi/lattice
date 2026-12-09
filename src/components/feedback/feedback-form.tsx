@@ -30,8 +30,8 @@ function SubmitButton({
 
 /**
  * Requests feedback for a session. A plain form posting to a server action, so it works
- * before hydration; the button only adds a pending state. Evaluation can take a while with a
- * remote model, hence the explicit "Evaluating…" label.
+ * before hydration; the button only adds a pending state. The action only queues the work
+ * and returns quickly; the review page then shows progress while answers are evaluated.
  */
 export function FeedbackForm({
   sessionId,
@@ -49,7 +49,7 @@ export function FeedbackForm({
       <SubmitButton
         primary={!regenerate}
         label={regenerate ? "Regenerate feedback" : "Get feedback"}
-        pendingLabel="Evaluating…"
+        pendingLabel="Requesting…"
       />
     </form>
   );
