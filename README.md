@@ -184,20 +184,21 @@ To deploy, see [Production: Postgres on Vercel](docs/production.md).
 Each feature has a short design doc covering how it works and the trade-offs worth
 discussing: what was chosen, what it costs, and what would change at larger scale.
 
-| Doc                                                  | Covers                                                                   |
-| ---------------------------------------------------- | ------------------------------------------------------------------------ |
-| [Architecture](docs/architecture.md)                 | Components, a practice session end to end, deployment                    |
-| [Data model](docs/data-model.md)                     | Schema, rubric scores as rows, idempotent seed                           |
-| [Question bank](docs/question-bank.md)               | URL-as-state filters, canonical URLs, faceted counts, paging             |
-| [Practice sessions](docs/practice-sessions.md)       | Server-owned clock, lazy expiry, race-safe idempotent writes             |
-| [Answer feedback](docs/feedback.md)                  | Rubrics as data, provider adapters, untrusted model output, retries      |
-| [Feedback calibration](docs/feedback-calibration.md) | Hand-graded golden set, agreement metrics, a CI gate on the heuristic    |
-| [History and progress](docs/history.md)              | Weak areas as a `GROUP BY`, comparing like with like, an honest chart    |
-| [Authentication](docs/authentication.md)             | NextAuth JWT sessions, two layers of protection, open-redirect guard     |
-| [Demo mode](docs/demo-mode.md)                       | Throwaway accounts without an auth bypass, expiry, cost and abuse limits |
-| [Production](docs/production.md)                     | SQLite and Postgres from one schema, pooling, migrating during the build |
-| [Testing](docs/testing.md)                           | E2E without completing Google OAuth, accessibility, the screenshot tour  |
-| [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                        |
+| Doc                                                  | Covers                                                                     |
+| ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| [Architecture](docs/architecture.md)                 | Components, a practice session end to end, deployment                      |
+| [Data model](docs/data-model.md)                     | Schema, rubric scores as rows, idempotent seed                             |
+| [Question bank](docs/question-bank.md)               | URL-as-state filters, canonical URLs, faceted counts, paging               |
+| [Practice sessions](docs/practice-sessions.md)       | Server-owned clock, lazy expiry, race-safe idempotent writes               |
+| [Answer feedback](docs/feedback.md)                  | Rubrics as data, provider adapters, untrusted model output, retries        |
+| [Feedback calibration](docs/feedback-calibration.md) | Hand-graded golden set, agreement metrics, a CI gate on the heuristic      |
+| [History and progress](docs/history.md)              | Weak areas as a `GROUP BY`, comparing like with like, an honest chart      |
+| [Review queue](docs/review-queue.md)                 | SM-2 scheduling rebuilt by replaying history, a due queue on the dashboard |
+| [Authentication](docs/authentication.md)             | NextAuth JWT sessions, two layers of protection, open-redirect guard       |
+| [Demo mode](docs/demo-mode.md)                       | Throwaway accounts without an auth bypass, expiry, cost and abuse limits   |
+| [Production](docs/production.md)                     | SQLite and Postgres from one schema, pooling, migrating during the build   |
+| [Testing](docs/testing.md)                           | E2E without completing Google OAuth, accessibility, the screenshot tour    |
+| [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                          |
 
 ## Project layout
 
@@ -212,7 +213,7 @@ src/
                   provider selection, demo accounts, cron auth, seed,
                   question bank filters and read model, practice session lifecycle and timer,
                   feedback (rubric, evaluators, LLM providers, output validation, calibration,
-                  job queue and worker), history and
+                  job queue and worker), spaced-repetition review queue, history and
                   progress (aggregation, chart geometry), changelog parsing for releases
   types/          module augmentation (NextAuth session shape)
   generated/      Prisma client (generated on install, git-ignored)

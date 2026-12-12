@@ -20,14 +20,15 @@ export async function createSession(
     owner,
     answers = DEFAULT_ANSWERS,
     inProgress = false,
-  }: { owner: string; answers?: AnswerSpec[]; inProgress?: boolean },
+    submittedAt = new Date(),
+  }: { owner: string; answers?: AnswerSpec[]; inProgress?: boolean; submittedAt?: Date },
 ): Promise<{ id: string; answerIds: string[] }> {
   const questions = await prisma.question.findMany({
     where: { slug: { in: answers.map((answer) => answer.question) } },
     select: { id: true, slug: true },
   });
   const idFor = (slug: string) => questions.find((question) => question.slug === slug)!.id;
-  const now = new Date();
+  const now = submittedAt;
   const session = await prisma.practiceSession.create({
     data: {
       userId: owner,

@@ -95,6 +95,39 @@ describe("startPracticeAction", () => {
     expect(answers.every((a) => a.question.category === "BEHAVIORAL")).toBe(true);
   });
 
+  it("starts a review session from due questions, or says nothing is due", async () => {
+    await expect(startPracticeAction(form({ mode: "review" }))).rejects.toThrow(
+      "NEXT_REDIRECT:/practice?error=nothing_due",
+    );
+
+    const question = await db.prisma.question.findUniqueOrThrow({
+      where: { slug: "design-rate-limiter" },
+    });
+    const past = new Date(Date.now() - 86_400_000);
+    await db.prisma.reviewCard.create({
+      data: {
+        userId,
+        questionId: question.id,
+        ease: 2.5,
+        intervalDays: 1,
+        repetitions: 0,
+        lapses: 1,
+        reviews: 1,
+        lastScore: 1,
+        lastReviewedAt: past,
+        dueAt: past,
+      },
+    });
+
+    const id = await start({ mode: "review" });
+    const answers = await db.prisma.answer.findMany({
+      where: { sessionId: id },
+      include: { question: true },
+    });
+    expect(answers.map((a) => a.question.slug)).toEqual(["design-rate-limiter"]);
+    await db.prisma.reviewCard.deleteMany();
+  });
+
   it("redirects back with an error for invalid input or no match", async () => {
     await expect(startPracticeAction(form({ mode: "random", count: "9" }))).rejects.toThrow(
       "NEXT_REDIRECT:/practice?error=invalid",

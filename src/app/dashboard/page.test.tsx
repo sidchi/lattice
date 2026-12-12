@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { requireUser } from "@/auth";
 import { getProgressSummary, type ProgressSummary } from "@/lib/history/service";
+import { getReviewSummary } from "@/lib/review/service";
 
 import DashboardPage from "./page";
 
@@ -10,6 +11,8 @@ vi.mock("@/auth", () => ({ requireUser: vi.fn() }));
 vi.mock("next-auth/react", () => ({ signIn: vi.fn(), signOut: vi.fn() }));
 vi.mock("@/lib/db", () => ({ getPrisma: vi.fn(() => ({})) }));
 vi.mock("@/lib/history/service", () => ({ getProgressSummary: vi.fn() }));
+vi.mock("@/lib/review/service", () => ({ getReviewSummary: vi.fn() }));
+vi.mock("@/app/practice/actions", () => ({ startPracticeAction: vi.fn() }));
 
 const emptyProgress: ProgressSummary = {
   sessionsCompleted: 0,
@@ -25,6 +28,12 @@ const emptyProgress: ProgressSummary = {
 
 beforeEach(() => {
   vi.mocked(getProgressSummary).mockResolvedValue(emptyProgress);
+  vi.mocked(getReviewSummary).mockResolvedValue({
+    tracked: 0,
+    dueCount: 0,
+    due: [],
+    nextDueAt: null,
+  });
 });
 
 describe("DashboardPage", () => {
@@ -100,6 +109,43 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("link", { name: "History & progress →" })).toHaveAttribute(
       "href",
       "/history",
+    );
+  });
+
+  it("shows the review queue once there is something to review", async () => {
+    vi.mocked(requireUser).mockResolvedValue({
+      id: "user_1",
+      email: "ada@example.com",
+      name: "Ada",
+      image: null,
+      demoExpiresAt: null,
+    });
+    vi.mocked(getReviewSummary).mockResolvedValue({
+      tracked: 2,
+      dueCount: 1,
+      due: [
+        {
+          slug: "two-sum",
+          title: "Two sum",
+          category: "CODING",
+          difficulty: "EASY",
+          dueAt: new Date(0),
+          lastScore: 2,
+          lapses: 1,
+        },
+      ],
+      nextDueAt: null,
+    });
+
+    render(await DashboardPage());
+
+    expect(getReviewSummary).toHaveBeenCalledWith(expect.anything(), "user_1", {
+      now: expect.any(Date),
+    });
+    expect(screen.getByRole("heading", { name: "Due for review" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Two sum" })).toHaveAttribute(
+      "href",
+      "/questions/two-sum",
     );
   });
 

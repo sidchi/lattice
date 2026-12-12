@@ -9,6 +9,7 @@ export function practiceHref(sessionId: string): string {
 export const startErrorMessages: Record<string, string> = {
   invalid: "That selection wasn't valid. Pick a category, difficulty and number of questions.",
   no_questions: "No questions match that selection. Try widening the filters.",
+  nothing_due: "Nothing is due for review right now. Check back when the next question comes due.",
 };
 
 export function startErrorMessage(code: string | string[] | undefined): string | null {

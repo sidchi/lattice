@@ -137,6 +137,60 @@ describe("startSession", () => {
   });
 });
 
+describe("startSession in review mode", () => {
+  async function dueCard(userId: string, slug: string, dueAt: Date) {
+    const question = await db.prisma.question.findUniqueOrThrow({ where: { slug } });
+    await db.prisma.reviewCard.create({
+      data: {
+        userId,
+        questionId: question.id,
+        ease: 2.5,
+        intervalDays: 1,
+        repetitions: 0,
+        lapses: 1,
+        reviews: 1,
+        lastScore: 1,
+        lastReviewedAt: T0,
+        dueAt,
+      },
+    });
+  }
+
+  it("starts a session from the most overdue questions, most overdue first", async () => {
+    await dueCard(alice, "lru", new Date(T0.getTime() - 2 * 86_400_000));
+    await dueCard(alice, "two-sum", new Date(T0.getTime() - 86_400_000));
+    await dueCard(alice, "design-cache", new Date(T0.getTime() + 86_400_000)); // not due
+    await dueCard(bob, "design-cache", new Date(T0.getTime() - 86_400_000)); // someone else's
+
+    const { id } = unwrap(
+      await startSession(db.prisma, alice, { mode: "review", count: 5 }, at(0)),
+    );
+    const session = unwrap(await getSession(db.prisma, alice, id, at(0)));
+
+    expect(session.answers.map((a) => a.question.slug)).toEqual(["lru", "two-sum"]);
+    expect(session.timeLimitSec).toBe(50 * MIN);
+  });
+
+  it("respects the requested count", async () => {
+    await dueCard(alice, "lru", new Date(T0.getTime() - 2 * 86_400_000));
+    await dueCard(alice, "two-sum", new Date(T0.getTime() - 86_400_000));
+    const { id } = unwrap(
+      await startSession(db.prisma, alice, { mode: "review", count: 1 }, at(0)),
+    );
+    const session = unwrap(await getSession(db.prisma, alice, id, at(0)));
+    expect(session.answers.map((a) => a.question.slug)).toEqual(["lru"]);
+  });
+
+  it("reports nothing_due instead of starting an empty session", async () => {
+    await dueCard(alice, "lru", new Date(T0.getTime() + 86_400_000));
+    expect(await startSession(db.prisma, alice, { mode: "review", count: 3 }, at(0))).toEqual({
+      ok: false,
+      error: "nothing_due",
+    });
+    expect(await db.prisma.practiceSession.count()).toBe(0);
+  });
+});
+
 describe("getSession", () => {
   it("hides other users' sessions behind not_found", async () => {
     const { id } = await startOne();

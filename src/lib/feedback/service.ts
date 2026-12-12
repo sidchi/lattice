@@ -1,6 +1,8 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { EMPTY_ANSWER_EVALUATOR_ID } from "./ids";
 import { isUniqueViolation } from "@/lib/db-errors";
 import type { PracticeAnswerView } from "@/lib/practice/service";
+import { refreshReviewCardForAnswer } from "@/lib/review/service";
 
 import type { AnswerEvaluator, Evaluation } from "./evaluator";
 import { dimensionLabel, MIN_SCORE, overallScore, rubricFor } from "./rubric";
@@ -17,11 +19,14 @@ import { dimensionLabel, MIN_SCORE, overallScore, rubricFor } from "./rubric";
  * - **Empty answers cost nothing.** They get a fixed minimum score without calling the model.
  * - **Replace is atomic.** Regenerating deletes the old feedback and inserts the new one in
  *   one transaction, so a failed regenerate keeps the previous feedback.
+ * - **The review queue follows.** Storing feedback refreshes the question's review card in the
+ *   same transaction (src/lib/review/service.ts), so a regenerate replaces the old score there
+ *   too.
  * - **At most one row per answer.** `Feedback.answerId` is unique. If an insert still races
  *   (a worker whose claim lapsed mid-call), the loser reports `skipped` instead of failing.
  */
 
-export const EMPTY_ANSWER_EVALUATOR_ID = "empty-answer";
+export { EMPTY_ANSWER_EVALUATOR_ID };
 
 /** Per-answer time budget for one evaluation, including the evaluator's own retries. */
 export const EVALUATION_TIMEOUT_MS = 90_000;
@@ -81,6 +86,8 @@ async function store(
     await prisma.$transaction(async (tx) => {
       if (replace) await tx.feedback.deleteMany({ where: { answerId: answer.id } });
       await tx.feedback.create({ data });
+      // Same transaction: feedback never exists without the review queue having seen it.
+      await refreshReviewCardForAnswer(tx, answer.id);
     });
     return "created";
   } catch (error) {
