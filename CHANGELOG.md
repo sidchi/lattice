@@ -9,6 +9,12 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Spaced-repetition review queue**: each scored answer feeds an SM-2-style scheduler
+  (`ReviewCard`), the dashboard lists what is due for review, and "Review N questions" starts a
+  session from the most overdue ones. Cards are rebuilt by replaying a user's scored answers, so
+  regenerated or out-of-order feedback never double-counts, and skipped questions never count as
+  lapses ([design notes](docs/review-queue.md)).
+
 - **Asynchronous feedback**: "Get feedback" queues one `FeedbackJob` per answer and returns at
   once; a worker evaluates them after the response (Next.js `after()`), the review page shows
   progress and polls until every answer is done, and a daily cron sweep

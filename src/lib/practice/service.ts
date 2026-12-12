@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { PracticeSessionStatus } from "@/generated/prisma/enums";
 import type { Difficulty, QuestionCategory } from "@/generated/prisma/enums";
+import { pickDueQuestions } from "@/lib/review/service";
 import { categoryOptions, difficultyOptions } from "@/lib/questions/filters";
 
 import type { AnswerDraft, StartSessionInput } from "./schemas";
@@ -37,6 +38,8 @@ export type PracticeError =
   | "expired"
   /** No question matches the requested selection. */
   | "no_questions"
+  /** A review session was requested but no question is due. */
+  | "nothing_due"
   /** An answer id that is not part of this session. */
   | "invalid_answer";
 
@@ -190,6 +193,9 @@ export async function startSession(
       select: { id: true, timeLimitSec: true },
     });
     picked = question ? [question] : [];
+  } else if (input.mode === "review") {
+    picked = await pickDueQuestions(prisma, userId, input.count, now);
+    if (picked.length === 0) return fail("nothing_due");
   } else {
     const category = categoryOptions.find((option) => option.slug === input.category)?.value;
     const difficulty = difficultyOptions.find((option) => option.slug === input.difficulty)?.value;

@@ -27,11 +27,17 @@ const difficultySlug = z.enum(
 );
 
 /**
- * How to choose a session's questions: one specific question (from its detail page), or a
- * random set matching optional category and difficulty filters (from the practice page).
+ * How to choose a session's questions: one specific question (from its detail page), the
+ * questions due for review (from the dashboard), or a random set matching optional category
+ * and difficulty filters (from the practice page).
  */
 export const startSessionSchema = z.union([
   z.object({ mode: z.literal("question"), question: slug }),
+  // The most overdue questions in the user's review queue (roadmap item 14).
+  z.object({
+    mode: z.literal("review"),
+    count: z.coerce.number().int().min(MIN_QUESTIONS).max(MAX_QUESTIONS).default(MAX_QUESTIONS),
+  }),
   z.object({
     mode: z.literal("random"),
     category: optional(categorySlug),

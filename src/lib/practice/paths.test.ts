@@ -27,6 +27,7 @@ describe("startErrorMessage", () => {
   it("maps known codes", () => {
     expect(startErrorMessage("no_questions")).toMatch(/No questions match/);
     expect(startErrorMessage(["invalid", "no_questions"])).toMatch(/wasn't valid/);
+    expect(startErrorMessage("nothing_due")).toMatch(/Nothing is due/);
   });
 
   it("ignores unknown codes, including prototype keys", () => {

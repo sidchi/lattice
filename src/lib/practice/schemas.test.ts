@@ -23,6 +23,17 @@ describe("parseStartSession", () => {
     ).toEqual({ mode: "random", category: "coding", difficulty: undefined, count: 2 });
   });
 
+  it("parses a review start and defaults to the largest session", () => {
+    expect(parseStartSession(form({ mode: "review", count: "2" }))).toEqual({
+      mode: "review",
+      count: 2,
+    });
+    expect(parseStartSession(form({ mode: "review" }))).toEqual({
+      mode: "review",
+      count: MAX_QUESTIONS,
+    });
+  });
+
   it("defaults the count to one", () => {
     expect(parseStartSession(form({ mode: "random" }))).toMatchObject({ count: 1 });
   });
@@ -37,6 +48,8 @@ describe("parseStartSession", () => {
     [{ mode: "random", count: "0" }],
     [{ mode: "random", count: String(MAX_QUESTIONS + 1) }],
     [{ mode: "random", count: "1.5" }],
+    [{ mode: "review", count: "0" }],
+    [{ mode: "review", count: String(MAX_QUESTIONS + 1) }],
   ])("rejects %j", (entries) => {
     expect(parseStartSession(form(entries))).toBeNull();
   });

@@ -4,19 +4,26 @@ import Link from "next/link";
 import { requireUser } from "@/auth";
 import { DemoBanner } from "@/components/auth/demo-banner";
 import { SignOutButton } from "@/components/auth/auth-buttons";
+import { ReviewQueue } from "@/components/review/review-queue";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
 import { getPrisma } from "@/lib/db";
 import { MAX_SCORE } from "@/lib/feedback/rubric";
 import { HISTORY_PATH } from "@/lib/history/paths";
 import { formatScore } from "@/lib/history/progress";
 import { getProgressSummary } from "@/lib/history/service";
+import { getReviewSummary } from "@/lib/review/service";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function DashboardPage() {
   const user = await requireUser("/dashboard");
   const displayName = user.name ?? user.email;
-  const progress = await getProgressSummary(getPrisma(), user.id);
+  const prisma = getPrisma();
+  const now = new Date();
+  const [progress, review] = await Promise.all([
+    getProgressSummary(prisma, user.id),
+    getReviewSummary(prisma, user.id, { now }),
+  ]);
   const focus = progress.weakAreas[0];
 
   return (
@@ -49,6 +56,7 @@ export default async function DashboardPage() {
           Browse the question bank
         </Link>
       </div>
+      <ReviewQueue summary={review} now={now} />
       {progress.sessionsCompleted > 0 ? (
         <section aria-labelledby="progress-heading" className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between gap-4">
