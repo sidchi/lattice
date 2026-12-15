@@ -48,7 +48,7 @@ describe("anthropicChatModel", () => {
     const model = anthropicChatModel({ ...base, fetch });
 
     expect(model.id).toBe("anthropic:test-model");
-    await expect(model.complete(request)).resolves.toBe('{"a":1}');
+    await expect(model.complete(request)).resolves.toMatchObject({ text: '{"a":1}' });
     expect(calls[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     expect(calls[0]!.init.method).toBe("POST");
     expect(calls[0]!.init.headers).toMatchObject({
@@ -87,7 +87,7 @@ describe("openAiChatModel", () => {
     const model = openAiChatModel({ ...base, fetch, baseUrl: "http://localhost:11434/v1" });
 
     expect(model.id).toBe("openai:test-model");
-    await expect(model.complete(request)).resolves.toBe("graded");
+    await expect(model.complete(request)).resolves.toMatchObject({ text: "graded" });
     expect(calls[0]!.url).toBe("http://localhost:11434/v1/chat/completions");
     expect(calls[0]!.init.headers).toMatchObject({ authorization: "Bearer test-key" });
     expect(calls[0]!.body).toEqual({
@@ -115,7 +115,9 @@ describe("transport", () => {
       new Response("oops", { status: 503 }),
       anthropicReply("ok"),
     );
-    await expect(anthropicChatModel({ ...base, fetch }).complete(request)).resolves.toBe("ok");
+    await expect(anthropicChatModel({ ...base, fetch }).complete(request)).resolves.toMatchObject({
+      text: "ok",
+    });
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(sleep).toHaveBeenNthCalledWith(1, 2_000);
   });
@@ -187,5 +189,64 @@ describe("backoffMs", () => {
     expect(backoffMs(2, "not-a-number", () => 0.5)).toBe(1_000);
     expect(backoffMs(10, null, () => 0.999)).toBe(7_992);
     expect(backoffMs(3, null, () => 0)).toBe(0);
+  });
+});
+
+describe("token usage", () => {
+  const request: ChatRequest = {
+    system: "s",
+    messages: [{ role: "user", content: "u" }],
+    maxTokens: 10,
+    temperature: 0,
+  };
+  const reply = (body: unknown) => async () => new Response(JSON.stringify(body));
+
+  it("reads Anthropic input_tokens and output_tokens", async () => {
+    const model = anthropicChatModel({
+      apiKey: "k",
+      model: "m",
+      fetch: reply({
+        content: [{ type: "text", text: "hi" }],
+        usage: { input_tokens: 120, output_tokens: 33 },
+      }),
+    });
+    await expect(model.complete(request)).resolves.toEqual({
+      text: "hi",
+      usage: { inputTokens: 120, outputTokens: 33 },
+    });
+  });
+
+  it("reads OpenAI prompt_tokens and completion_tokens", async () => {
+    const model = openAiChatModel({
+      apiKey: "k",
+      model: "m",
+      fetch: reply({
+        choices: [{ message: { content: "hi" } }],
+        usage: { prompt_tokens: 80, completion_tokens: 12 },
+      }),
+    });
+    await expect(model.complete(request)).resolves.toEqual({
+      text: "hi",
+      usage: { inputTokens: 80, outputTokens: 12 },
+    });
+  });
+
+  it("treats missing or malformed usage as unknown, not zero", async () => {
+    const anthropic = anthropicChatModel({
+      apiKey: "k",
+      model: "m",
+      fetch: reply({
+        content: [{ type: "text", text: "hi" }],
+        usage: { input_tokens: "lots", output_tokens: -4 },
+      }),
+    });
+    const openai = openAiChatModel({
+      apiKey: "k",
+      model: "m",
+      fetch: reply({ choices: [{ message: { content: "hi" } }] }),
+    });
+    const unknown = { text: "hi", usage: { inputTokens: undefined, outputTokens: undefined } };
+    await expect(anthropic.complete(request)).resolves.toEqual(unknown);
+    await expect(openai.complete(request)).resolves.toEqual(unknown);
   });
 });

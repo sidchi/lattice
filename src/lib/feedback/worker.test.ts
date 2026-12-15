@@ -5,6 +5,7 @@ import { seedQuestionBank } from "@/lib/seed/seed";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
 import { blockingEvaluator, evaluationFor, fixedEvaluator } from "@/test/feedback";
 import { createSession, DEFAULT_ANSWERS } from "@/test/sessions";
+import { installTestTracing, parentSpanId } from "@/test/tracing";
 
 import { type AnswerEvaluator, EvaluationError, type EvaluationInput } from "./evaluator";
 import { enqueueSessionFeedback } from "./jobs";
@@ -19,6 +20,7 @@ import {
   type WorkerOptions,
 } from "./worker";
 
+const tracing = installTestTracing();
 let db: TestDatabase;
 let userId: string;
 
@@ -30,6 +32,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.dispose();
+  await tracing.dispose();
 });
 
 beforeEach(() => {
@@ -371,5 +374,59 @@ describe("runFeedbackJobs", () => {
 
     expect(summary.claimed).toBeLessThan(3);
     expect(summary.claimed).toBeGreaterThan(0);
+  });
+});
+
+describe("observability", () => {
+  it("runs each job in a feedback.job span with its outcome, parenting the evaluation", async () => {
+    tracing.reset();
+    const session = await queuedSession([DEFAULT_ANSWERS[0]!]);
+    await run(session.id, fixedEvaluator(4).evaluator, { now: at(1_000) });
+
+    const [jobSpan] = tracing.spansNamed("feedback.job");
+    expect(jobSpan!.attributes).toMatchObject({
+      "lattice.job.attempt": 1,
+      "lattice.job.regenerate": false,
+      "lattice.job.outcome": "succeeded",
+    });
+    const [evaluation] = tracing.spansNamed("feedback.evaluate");
+    expect(parentSpanId(evaluation!)).toBe(jobSpan!.spanContext().spanId);
+  });
+
+  it("logs a failed attempt with the job, answer and attempt number but not the answer text", async () => {
+    const session = await queuedSession([DEFAULT_ANSWERS[0]!]);
+    vi.mocked(console.error).mockClear();
+
+    await run(session.id, failing(), { now: at(1_000) });
+
+    expect(console.error).toHaveBeenCalledOnce();
+    const line = String(vi.mocked(console.error).mock.calls[0]![0]);
+    expect(JSON.parse(line)).toMatchObject({
+      level: "error",
+      component: "feedback.worker",
+      message: "Feedback job attempt failed; will retry",
+      attempt: 1,
+      maxAttempts: MAX_ATTEMPTS,
+      error: { name: "EvaluationError" },
+    });
+    expect(line).not.toContain(DEFAULT_ANSWERS[0]!.content);
+  });
+
+  it("marks the job span failed outcome=dead after the last attempt", async () => {
+    tracing.reset();
+    const session = await queuedSession([DEFAULT_ANSWERS[0]!]);
+    await run(session.id, failing(), { now: at(1_000) });
+    await db.prisma.feedbackJob.updateMany({
+      where: { answer: { sessionId: session.id } },
+      data: { attempts: MAX_ATTEMPTS - 1, runAt: T0 },
+    });
+    tracing.reset();
+
+    await run(session.id, failing(), { now: at(2_000) });
+
+    expect(tracing.spansNamed("feedback.job")[0]!.attributes["lattice.job.outcome"]).toBe("dead");
+    expect(console.error).toHaveBeenLastCalledWith(
+      expect.stringContaining("Feedback job dead-lettered"),
+    );
   });
 });

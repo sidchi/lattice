@@ -9,6 +9,14 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Observability**: structured JSON logs with request IDs (`x-request-id` is adopted or
+  generated, validated, and echoed on responses), OpenTelemetry spans around routes, server
+  actions, feedback jobs, evaluations, LLM calls and database queries (exported over OTLP when
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set, a no-op otherwise), and latency, model-call and token
+  counts stored with every evaluation (`Feedback.latencyMs`, `modelCalls`, `inputTokens`,
+  `outputTokens`; a migration for each database). Answer text is never logged or traced
+  ([design notes](docs/observability.md)).
+
 - **Spaced-repetition review queue**: each scored answer feeds an SM-2-style scheduler
   (`ReviewCard`), the dashboard lists what is due for review, and "Review N questions" starts a
   session from the most overdue ones. Cards are rebuilt by replaying a user's scored answers, so

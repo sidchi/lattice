@@ -198,6 +198,7 @@ discussing: what was chosen, what it costs, and what would change at larger scal
 | [Demo mode](docs/demo-mode.md)                       | Throwaway accounts without an auth bypass, expiry, cost and abuse limits   |
 | [Production](docs/production.md)                     | SQLite and Postgres from one schema, pooling, migrating during the build   |
 | [Testing](docs/testing.md)                           | E2E without completing Google OAuth, accessibility, the screenshot tour    |
+| [Observability](docs/observability.md)               | JSON logs with request IDs, OpenTelemetry spans, latency and tokens stored |
 | [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                          |
 
 ## Project layout
@@ -207,6 +208,7 @@ src/
   app/            routes (pages, layouts, route handlers) with colocated tests
   auth.ts         server-side session helpers: getCurrentUser(), requireUser()
   middleware.ts   early redirect for protected routes
+  instrumentation.ts  registers the OpenTelemetry exporter when an OTLP endpoint is set
   components/     shared UI (auth buttons, question badges, filters, pagination, practice runner,
                   feedback panel and progress, score trend chart)
   lib/            framework-agnostic logic: env validation, auth rules, Prisma client and
@@ -214,7 +216,8 @@ src/
                   question bank filters and read model, practice session lifecycle and timer,
                   feedback (rubric, evaluators, LLM providers, output validation, calibration,
                   job queue and worker), spaced-repetition review queue, history and
-                  progress (aggregation, chart geometry), changelog parsing for releases
+                  progress (aggregation, chart geometry), observability (logger, request context,
+                  tracing, query hook), changelog parsing for releases
   types/          module augmentation (NextAuth session shape)
   generated/      Prisma client (generated on install, git-ignored)
   test/           Vitest setup and a throwaway-database helper (SQLite file or Postgres schema)

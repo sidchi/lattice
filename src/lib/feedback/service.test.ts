@@ -5,6 +5,7 @@ import { seedQuestionBank } from "@/lib/seed/seed";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
 import { blockingEvaluator, fixedEvaluator } from "@/test/feedback";
 import { createSession, DEFAULT_ANSWERS, evaluableAnswer } from "@/test/sessions";
+import { installTestTracing, parentSpanId } from "@/test/tracing";
 
 import { type AnswerEvaluator, EvaluationError } from "./evaluator";
 import { HeuristicEvaluator } from "./heuristic";
@@ -16,6 +17,7 @@ import {
   needsModel,
 } from "./service";
 
+const tracing = installTestTracing();
 let db: TestDatabase;
 let userId: string;
 let otherUserId: string;
@@ -29,6 +31,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.dispose();
+  await tracing.dispose();
 });
 
 const session = (answers = DEFAULT_ANSWERS) => createSession(db.prisma, { owner: userId, answers });
@@ -182,6 +185,74 @@ describe("evaluateAndStore", () => {
     const feedback = await getSessionFeedback(db.prisma, userId, id);
     expect(feedback.size).toBe(3);
     for (const view of feedback.values()) expect(view.evaluator).toBe("heuristic-v1");
+  });
+});
+
+describe("evaluation cost accounting", () => {
+  const usageOf = async (answerId: string) =>
+    db.prisma.feedback.findUniqueOrThrow({
+      where: { answerId },
+      select: { latencyMs: true, modelCalls: true, inputTokens: true, outputTokens: true },
+    });
+
+  it("stores wall-clock latency, model calls and tokens with the feedback", async () => {
+    const { answerIds } = await session([DEFAULT_ANSWERS[0]!]);
+    const base = fixedEvaluator(4).evaluator;
+    const metered: AnswerEvaluator = {
+      id: base.id,
+      evaluate: async (input) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return {
+          ...(await base.evaluate(input)),
+          usage: { modelCalls: 2, inputTokens: 1_900, outputTokens: 340 },
+        };
+      },
+    };
+
+    await evaluateAll(answerIds, metered);
+
+    const stored = await usageOf(answerIds[0]!);
+    expect(stored).toMatchObject({ modelCalls: 2, inputTokens: 1_900, outputTokens: 340 });
+    expect(stored.latencyMs).toBeGreaterThanOrEqual(15);
+    expect(stored.latencyMs).toBeLessThan(5_000);
+  });
+
+  it("records zero model calls and null tokens for an evaluator that reports no usage", async () => {
+    const { answerIds } = await session([DEFAULT_ANSWERS[0]!]);
+    await evaluateAll(answerIds, new HeuristicEvaluator());
+
+    expect(await usageOf(answerIds[0]!)).toMatchObject({
+      modelCalls: 0,
+      inputTokens: null,
+      outputTokens: null,
+    });
+  });
+
+  it("records an empty answer as free: no calls, no latency", async () => {
+    const { answerIds } = await session([{ ...DEFAULT_ANSWERS[0]!, content: "   " }]);
+    await evaluateAll(answerIds, fixedEvaluator(4).evaluator);
+
+    expect(await usageOf(answerIds[0]!)).toEqual({
+      latencyMs: 0,
+      modelCalls: 0,
+      inputTokens: null,
+      outputTokens: null,
+    });
+  });
+
+  it("wraps the evaluation in a span carrying the cost, without the answer text", async () => {
+    tracing.reset();
+    const { answerIds } = await session([DEFAULT_ANSWERS[0]!]);
+    await evaluateAll(answerIds, fixedEvaluator(4).evaluator);
+
+    const [span] = tracing.spansNamed("feedback.evaluate");
+    expect(span!.attributes).toMatchObject({
+      "lattice.answer_id": answerIds[0],
+      "lattice.evaluator": "fake:model-1",
+      "lattice.evaluation.model_calls": 0,
+    });
+    expect(JSON.stringify(span!.attributes)).not.toContain(DEFAULT_ANSWERS[0]!.content);
+    expect(parentSpanId(span!)).toBeUndefined();
   });
 });
 

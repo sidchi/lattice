@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { getPrisma } from "@/lib/db";
 import { getEvaluatorFor } from "@/lib/feedback/factory";
 import { runFeedbackJobs } from "@/lib/feedback/worker";
+import { logger } from "@/lib/observability/logger";
 import { MAX_QUESTIONS } from "@/lib/practice/limits";
 
 /**
@@ -23,7 +24,7 @@ export function kickFeedbackWorker(sessionId: string): void {
       });
     } catch (error) {
       // Nothing to report to: the response is gone. The jobs stay due for the next kick.
-      console.error(`Feedback worker for session ${sessionId} failed`, error);
+      logger.error("Feedback worker for session failed", { sessionId, error });
     }
   });
 }

@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 
 import { requireUser } from "@/auth";
+import { observeAction } from "@/app/observed-action";
 import { getPrisma } from "@/lib/db";
 import { getFeedbackBudgetPolicy, getServerEnv } from "@/lib/env";
 import { enqueueSessionFeedback } from "@/lib/feedback/jobs";
@@ -32,13 +33,15 @@ export type SaveResult =
 
 /** Starts a session from the practice page or a question's "Practice" button. */
 export async function startPracticeAction(form: FormData): Promise<void> {
-  const user = await requireUser(PRACTICE_PATH);
-  const input = parseStartSession(form);
-  if (!input) redirect(`${PRACTICE_PATH}?error=invalid`);
+  return observeAction("startPractice", async () => {
+    const user = await requireUser(PRACTICE_PATH);
+    const input = parseStartSession(form);
+    if (!input) redirect(`${PRACTICE_PATH}?error=invalid`);
 
-  const result = await startSession(getPrisma(), user.id, input);
-  if (!result.ok) redirect(`${PRACTICE_PATH}?error=${result.error}`);
-  redirect(practiceHref(result.value.id));
+    const result = await startSession(getPrisma(), user.id, input);
+    if (!result.ok) redirect(`${PRACTICE_PATH}?error=${result.error}`);
+    redirect(practiceHref(result.value.id));
+  });
 }
 
 function parseDrafts(sessionId: unknown, drafts: unknown): [string, AnswerDraft[]] | null {
@@ -52,14 +55,16 @@ export async function savePracticeAction(
   sessionId: string,
   drafts: AnswerDraft[],
 ): Promise<SaveResult> {
-  const user = await requireUser(practiceHref(String(sessionId)));
-  const args = parseDrafts(sessionId, drafts);
-  if (!args) return { ok: false, error: "invalid_request" };
+  return observeAction("savePractice", async () => {
+    const user = await requireUser(practiceHref(String(sessionId)));
+    const args = parseDrafts(sessionId, drafts);
+    if (!args) return { ok: false, error: "invalid_request" };
 
-  const result = await saveProgress(getPrisma(), user.id, ...args);
-  return result.ok
-    ? { ok: true, savedAt: result.value.savedAt.toISOString() }
-    : { ok: false, error: result.error };
+    const result = await saveProgress(getPrisma(), user.id, ...args);
+    return result.ok
+      ? { ok: true, savedAt: result.value.savedAt.toISOString() }
+      : { ok: false, error: result.error };
+  });
 }
 
 /**
@@ -70,15 +75,17 @@ export async function submitPracticeAction(
   sessionId: string,
   drafts: AnswerDraft[],
 ): Promise<SaveResult> {
-  const user = await requireUser(practiceHref(String(sessionId)));
-  const args = parseDrafts(sessionId, drafts);
-  if (!args) return { ok: false, error: "invalid_request" };
+  return observeAction("submitPractice", async () => {
+    const user = await requireUser(practiceHref(String(sessionId)));
+    const args = parseDrafts(sessionId, drafts);
+    if (!args) return { ok: false, error: "invalid_request" };
 
-  const result = await submitSession(getPrisma(), user.id, ...args);
-  if (result.ok || result.error === "not_in_progress" || result.error === "expired") {
-    redirect(practiceHref(args[0]));
-  }
-  return { ok: false, error: result.error };
+    const result = await submitSession(getPrisma(), user.id, ...args);
+    if (result.ok || result.error === "not_in_progress" || result.error === "expired") {
+      redirect(practiceHref(args[0]));
+    }
+    return { ok: false, error: result.error };
+  });
 }
 
 /**
@@ -89,24 +96,26 @@ export async function submitPracticeAction(
  * budget; a refusal carries `retryAt` so the page can say when to come back.
  */
 export async function requestFeedbackAction(form: FormData): Promise<void> {
-  const rawId = form.get("sessionId");
-  const user = await requireUser(practiceHref(String(rawId ?? "")));
-  const id = sessionIdSchema.safeParse(rawId);
-  if (!id.success) redirect(PRACTICE_PATH);
+  return observeAction("requestFeedback", async () => {
+    const rawId = form.get("sessionId");
+    const user = await requireUser(practiceHref(String(rawId ?? "")));
+    const id = sessionIdSchema.safeParse(rawId);
+    if (!id.success) redirect(PRACTICE_PATH);
 
-  const result = await enqueueSessionFeedback(getPrisma(), user.id, id.data, {
-    regenerate: form.get("regenerate") === "true",
-    budget: getFeedbackBudgetPolicy(getServerEnv()),
+    const result = await enqueueSessionFeedback(getPrisma(), user.id, id.data, {
+      regenerate: form.get("regenerate") === "true",
+      budget: getFeedbackBudgetPolicy(getServerEnv()),
+    });
+    if (!result.ok) {
+      if (result.error === "not_found") redirect(PRACTICE_PATH);
+      redirect(
+        result.error === "rate_limited"
+          ? feedbackStatusHref(id.data, "rate_limited", { retryAt: result.retryAt })
+          : feedbackStatusHref(id.data, result.error),
+      );
+    }
+
+    if (result.value.some((outcome) => outcome.status === "queued")) kickFeedbackWorker(id.data);
+    redirect(practiceHref(id.data));
   });
-  if (!result.ok) {
-    if (result.error === "not_found") redirect(PRACTICE_PATH);
-    redirect(
-      result.error === "rate_limited"
-        ? feedbackStatusHref(id.data, "rate_limited", { retryAt: result.retryAt })
-        : feedbackStatusHref(id.data, result.error),
-    );
-  }
-
-  if (result.value.some((outcome) => outcome.status === "queued")) kickFeedbackWorker(id.data);
-  redirect(practiceHref(id.data));
 }
