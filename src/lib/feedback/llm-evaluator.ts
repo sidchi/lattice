@@ -1,8 +1,11 @@
+import { withSpan } from "@/lib/observability/tracing";
+
 import {
   type AnswerEvaluator,
   type Evaluation,
   EvaluationError,
   type EvaluationInput,
+  type EvaluationUsage,
 } from "./evaluator";
 import { parseEvaluationReply } from "./output";
 import { buildEvaluationPrompt, buildRepairMessage } from "./prompt";
@@ -15,8 +18,17 @@ import { buildEvaluationPrompt, buildRepairMessage } from "./prompt";
 export interface ChatModel {
   /** "provider:model", used as the stored evaluator id. */
   readonly id: string;
-  complete(request: ChatRequest): Promise<string>;
+  /**
+   * The reply text, or the text with the provider's token usage. A bare string stays valid so
+   * a minimal adapter (or a test double) needs nothing more than the text.
+   */
+  complete(request: ChatRequest): Promise<string | ChatCompletion>;
 }
+
+export type ChatCompletion = {
+  text: string;
+  usage?: { inputTokens?: number; outputTokens?: number };
+};
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -62,18 +74,23 @@ export class LlmEvaluator implements AnswerEvaluator {
   ): Promise<Evaluation> {
     const prompt = buildEvaluationPrompt(input);
     const messages: ChatMessage[] = [{ role: "user", content: prompt.user }];
+    const usage: EvaluationUsage = { modelCalls: 0 };
     let lastError: EvaluationError | undefined;
 
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
-      const reply = await this.model.complete({
-        system: prompt.system,
-        messages,
-        maxTokens: this.maxTokens,
-        temperature: 0,
-        signal,
-      });
+      const reply = await this.call(
+        {
+          system: prompt.system,
+          messages,
+          maxTokens: this.maxTokens,
+          temperature: 0,
+          signal,
+        },
+        usage,
+        attempt,
+      );
       try {
-        return parseEvaluationReply(reply, input.rubric);
+        return { ...parseEvaluationReply(reply, input.rubric), usage };
       } catch (error) {
         if (!(error instanceof EvaluationError)) throw error;
         lastError = error;
@@ -84,5 +101,33 @@ export class LlmEvaluator implements AnswerEvaluator {
       }
     }
     throw lastError!;
+  }
+
+  /** One provider call inside a `llm.complete` span, adding its usage to `usage`. */
+  private call(request: ChatRequest, usage: EvaluationUsage, attempt: number): Promise<string> {
+    return withSpan(
+      "llm.complete",
+      {
+        "gen_ai.request.model": this.model.id,
+        "gen_ai.request.max_tokens": request.maxTokens,
+        "gen_ai.request.temperature": request.temperature,
+        "lattice.llm.attempt": attempt,
+      },
+      async (span) => {
+        const completion = await this.model.complete(request);
+        const { text, usage: tokens } =
+          typeof completion === "string" ? { text: completion, usage: undefined } : completion;
+        usage.modelCalls += 1;
+        if (tokens?.inputTokens !== undefined) {
+          usage.inputTokens = (usage.inputTokens ?? 0) + tokens.inputTokens;
+          span.setAttribute("gen_ai.usage.input_tokens", tokens.inputTokens);
+        }
+        if (tokens?.outputTokens !== undefined) {
+          usage.outputTokens = (usage.outputTokens ?? 0) + tokens.outputTokens;
+          span.setAttribute("gen_ai.usage.output_tokens", tokens.outputTokens);
+        }
+        return text;
+      },
+    );
   }
 }

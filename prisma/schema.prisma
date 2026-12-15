@@ -168,6 +168,14 @@ model Feedback {
   /// Version of the category rubric the scores were given against (src/lib/feedback/rubric.ts),
   /// so scores from before a rubric change can be told apart.
   rubricVersion Int      @default(1)
+  /// What producing this evaluation cost (roadmap item 15). All null on feedback stored
+  /// before then. `latencyMs` is the evaluator call's wall time, retries and repair included;
+  /// `modelCalls` is 0 for the offline heuristic and for empty answers. The token counts are
+  /// null when the provider reported none.
+  latencyMs     Int?
+  modelCalls    Int?
+  inputTokens   Int?
+  outputTokens  Int?
   createdAt     DateTime @default(now())
 
   answer Answer          @relation(fields: [answerId], references: [id], onDelete: Cascade)

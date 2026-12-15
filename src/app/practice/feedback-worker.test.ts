@@ -50,9 +50,12 @@ describe("kickFeedbackWorker", () => {
 
     kickFeedbackWorker("session-2");
     await expect(runScheduled()).resolves.toBeUndefined();
-    expect(error).toHaveBeenCalledWith(
-      "Feedback worker for session session-2 failed",
-      expect.any(Error),
-    );
+    expect(error).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(error.mock.calls[0]![0]))).toMatchObject({
+      level: "error",
+      message: "Feedback worker for session failed",
+      sessionId: "session-2",
+      error: { message: "database is down" },
+    });
   });
 });

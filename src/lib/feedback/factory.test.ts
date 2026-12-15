@@ -35,7 +35,7 @@ describe("createEvaluator", () => {
     );
     expect(evaluator).toBeInstanceOf(LlmEvaluator);
     expect(evaluator.id).toBe(`${provider}:test-model`);
-    await expect(evaluator.evaluate(evaluationInput())).resolves.toEqual(
+    await expect(evaluator.evaluate(evaluationInput())).resolves.toMatchObject(
       evaluationFor("SYSTEM_DESIGN", 4),
     );
     expect(fetch.mock.calls[0]![0]).toBe(url);

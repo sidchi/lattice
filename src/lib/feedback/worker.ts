@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { FeedbackJobStatus } from "@/generated/prisma/enums";
 
+import { logger } from "@/lib/observability/logger";
+import { withSpan } from "@/lib/observability/tracing";
+
 import type { AnswerEvaluator } from "./evaluator";
 import { EVALUATION_TIMEOUT_MS, evaluateAndStore } from "./service";
 
@@ -24,6 +27,8 @@ import { EVALUATION_TIMEOUT_MS, evaluateAndStore } from "./service";
  *   {@link MAX_ATTEMPTS} attempts have failed. Dead jobs keep `lastError` for operators;
  *   users see a generic message and can ask again, which starts a fresh job.
  */
+
+const log = logger.child({ component: "feedback.worker" });
 
 /** Attempts per job before it is dead-lettered. The evaluator also retries internally. */
 export const MAX_ATTEMPTS = 4;
@@ -158,21 +163,41 @@ async function settle(
     data: { ...data, lockedBy: null, lockedUntil: null },
   });
   if (count !== 1) {
-    console.warn(`Feedback job ${job.id} was taken over before it finished; result dropped`);
+    log.warn("Feedback job was taken over before it finished; result dropped", { jobId: job.id });
   }
   return count === 1;
 }
 
-async function processJob(
+function processJob(
   prisma: PrismaClient,
   job: ClaimedJob,
-  {
-    evaluatorFor,
-    workerId,
-    clock,
-    random,
-  }: Required<Pick<WorkerOptions, "evaluatorFor" | "workerId" | "clock" | "random">>,
-): Promise<"succeeded" | "retried" | "dead" | "lost"> {
+  context: JobContext,
+): Promise<JobOutcome> {
+  return withSpan(
+    "feedback.job",
+    {
+      "lattice.job_id": job.id,
+      "lattice.answer_id": job.answerId,
+      "lattice.job.attempt": job.attempts,
+      "lattice.job.regenerate": job.regenerate,
+    },
+    async (span) => {
+      const outcome = await runJob(prisma, job, context);
+      span.setAttribute("lattice.job.outcome", outcome);
+      log.info("Feedback job finished", { jobId: job.id, attempt: job.attempts, outcome });
+      return outcome;
+    },
+  );
+}
+
+type JobContext = Required<Pick<WorkerOptions, "evaluatorFor" | "workerId" | "clock" | "random">>;
+type JobOutcome = "succeeded" | "retried" | "dead" | "lost";
+
+async function runJob(
+  prisma: PrismaClient,
+  job: ClaimedJob,
+  { evaluatorFor, workerId, clock, random }: JobContext,
+): Promise<JobOutcome> {
   const answer = await prisma.answer.findUnique({
     where: { id: job.answerId },
     select: {
@@ -198,9 +223,15 @@ async function processJob(
     });
     return settled ? "succeeded" : "lost";
   } catch (error) {
-    console.error(`Feedback job ${job.id} attempt ${job.attempts} failed`, error);
     const now = clock();
     const dead = job.attempts >= MAX_ATTEMPTS;
+    log.error(dead ? "Feedback job dead-lettered" : "Feedback job attempt failed; will retry", {
+      jobId: job.id,
+      answerId: job.answerId,
+      attempt: job.attempts,
+      maxAttempts: MAX_ATTEMPTS,
+      error,
+    });
     const settled = await settle(
       prisma,
       job,

@@ -32,7 +32,7 @@ describe("vercel.json", () => {
   it.each(vercel.crons)("schedules $path, which exists as a GET route", ({ path: route }) => {
     const file = path.join(root, "src/app", route, "route.ts");
     expect(existsSync(file)).toBe(true);
-    expect(readFileSync(file, "utf8")).toMatch(/export async function GET/);
+    expect(readFileSync(file, "utf8")).toMatch(/export (async function|const) GET\b/);
   });
 
   it("runs crons at most daily (the Vercel Hobby limit)", () => {

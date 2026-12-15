@@ -5,6 +5,7 @@ import { Prisma, PrismaClient } from "@/generated/prisma/client";
 
 import { DEFAULT_DATABASE_URL, databaseProvider } from "./db-provider";
 import { getServerEnv } from "./env";
+import { observeQueries, QUERY_EVENT_LOG } from "./observability/database";
 
 export { DEFAULT_DATABASE_URL } from "./db-provider";
 
@@ -43,7 +44,8 @@ export function createPrismaClient(
           options.schema ? { schema: options.schema } : undefined,
         );
   try {
-    return new PrismaClient({ adapter });
+    // Query events feed tracing and the per-request query count (src/lib/observability).
+    return observeQueries(new PrismaClient({ adapter, log: [...QUERY_EVENT_LOG] }));
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientInitializationError &&

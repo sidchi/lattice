@@ -1,10 +1,12 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 
 import { isAuthorizedCronRequest } from "@/lib/cron/auth";
 import { getPrisma } from "@/lib/db";
 import { getServerEnv } from "@/lib/env";
 import { getEvaluatorFor } from "@/lib/feedback/factory";
 import { runFeedbackJobs } from "@/lib/feedback/worker";
+import { observeRoute } from "@/lib/observability/http";
+import { logger } from "@/lib/observability/logger";
 
 // Never cache: every call must actually drain the queue.
 export const dynamic = "force-dynamic";
@@ -17,10 +19,11 @@ export const dynamic = "force-dynamic";
  * vercel.json; Vercel Cron calls it with GET and the CRON_SECRET bearer token. Safe to call
  * at any time and concurrently with other workers.
  */
-export async function GET(req: NextRequest) {
+export const GET = observeRoute("/api/cron/feedback-jobs", async (req: Request) => {
   if (!isAuthorizedCronRequest(req.headers.get("authorization"), getServerEnv().CRON_SECRET)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const summary = await runFeedbackJobs(getPrisma(), { evaluatorFor: getEvaluatorFor });
+  logger.child({ component: "cron" }).info("feedback sweep finished", { ...summary });
   return NextResponse.json(summary, { headers: { "Cache-Control": "no-store" } });
-}
+});

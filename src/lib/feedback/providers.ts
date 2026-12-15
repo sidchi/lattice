@@ -1,5 +1,5 @@
 import { EvaluationError } from "./evaluator";
-import type { ChatModel, ChatRequest } from "./llm-evaluator";
+import type { ChatCompletion, ChatModel, ChatRequest } from "./llm-evaluator";
 
 /**
  * Chat-model adapters over plain `fetch`: no vendor SDKs, so adding a provider is one small
@@ -97,6 +97,11 @@ async function postJson(
   }
 }
 
+/** A usage count from a provider response: a non-negative integer, else unknown. */
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
 function expectText(value: unknown, what: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new EvaluationError(`Provider response has no ${what}`, "invalid_output");
@@ -108,19 +113,34 @@ export function anthropicChatModel(config: ProviderConfig): ChatModel {
   const url = `${(config.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "")}/v1/messages`;
   return {
     id: `anthropic:${config.model}`,
-    async complete({ system, messages, maxTokens, temperature, signal }: ChatRequest) {
+    async complete({
+      system,
+      messages,
+      maxTokens,
+      temperature,
+      signal,
+    }: ChatRequest): Promise<ChatCompletion> {
       const json = (await postJson(
         url,
         { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" },
         { model: config.model, system, messages, max_tokens: maxTokens, temperature },
         config,
         signal,
-      )) as { content?: { type: string; text?: string }[] };
+      )) as {
+        content?: { type: string; text?: string }[];
+        usage?: { input_tokens?: unknown; output_tokens?: unknown };
+      };
       const text = (json.content ?? [])
         .filter((block) => block.type === "text")
         .map((block) => block.text ?? "")
         .join("");
-      return expectText(text, "text content");
+      return {
+        text: expectText(text, "text content"),
+        usage: {
+          inputTokens: tokenCount(json.usage?.input_tokens),
+          outputTokens: tokenCount(json.usage?.output_tokens),
+        },
+      };
     },
   };
 }
@@ -129,7 +149,13 @@ export function openAiChatModel(config: ProviderConfig): ChatModel {
   const base = (config.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
   return {
     id: `openai:${config.model}`,
-    async complete({ system, messages, maxTokens, temperature, signal }: ChatRequest) {
+    async complete({
+      system,
+      messages,
+      maxTokens,
+      temperature,
+      signal,
+    }: ChatRequest): Promise<ChatCompletion> {
       const json = (await postJson(
         `${base}/chat/completions`,
         { authorization: `Bearer ${config.apiKey}` },
@@ -141,8 +167,17 @@ export function openAiChatModel(config: ProviderConfig): ChatModel {
         },
         config,
         signal,
-      )) as { choices?: { message?: { content?: string | null } }[] };
-      return expectText(json.choices?.[0]?.message?.content, "message content");
+      )) as {
+        choices?: { message?: { content?: string | null } }[];
+        usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+      };
+      return {
+        text: expectText(json.choices?.[0]?.message?.content, "message content"),
+        usage: {
+          inputTokens: tokenCount(json.usage?.prompt_tokens),
+          outputTokens: tokenCount(json.usage?.completion_tokens),
+        },
+      };
     },
   };
 }

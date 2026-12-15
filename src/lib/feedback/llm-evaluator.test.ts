@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { SpanStatusCode } from "@opentelemetry/api";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { evaluationFor, evaluationInput } from "@/test/feedback";
+import { installTestTracing } from "@/test/tracing";
 
 import { EvaluationError } from "./evaluator";
 import { type ChatModel, type ChatRequest, LlmEvaluator } from "./llm-evaluator";
@@ -22,6 +24,10 @@ function scriptedModel(...replies: (string | Error)[]) {
   return { model, requests };
 }
 
+const tracing = installTestTracing();
+afterAll(() => tracing.dispose());
+beforeEach(() => tracing.reset());
+
 const input = evaluationInput();
 const valid = evaluationFor("SYSTEM_DESIGN", 4);
 
@@ -34,7 +40,7 @@ describe("LlmEvaluator", () => {
     const { model, requests } = scriptedModel(JSON.stringify(valid));
     const signal = new AbortController().signal;
 
-    await expect(new LlmEvaluator(model).evaluate(input, { signal })).resolves.toEqual(valid);
+    await expect(new LlmEvaluator(model).evaluate(input, { signal })).resolves.toMatchObject(valid);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ temperature: 0, maxTokens: 1_200, signal });
     expect(requests[0]!.system).toMatch(/technical interviewer/);
@@ -47,7 +53,7 @@ describe("LlmEvaluator", () => {
     const broken = JSON.stringify({ ...valid, scores: valid.scores.slice(1) });
     const { model, requests } = scriptedModel(broken, JSON.stringify(valid));
 
-    await expect(new LlmEvaluator(model).evaluate(input)).resolves.toEqual(valid);
+    await expect(new LlmEvaluator(model).evaluate(input)).resolves.toMatchObject(valid);
     expect(requests).toHaveLength(2);
     expect(requests[1]!.messages).toEqual([
       requests[0]!.messages[0],
@@ -77,5 +83,82 @@ describe("LlmEvaluator", () => {
     const { model } = scriptedModel(failure, JSON.stringify(valid));
     await expect(new LlmEvaluator(model).evaluate(input)).rejects.toBe(failure);
     expect(model.complete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LlmEvaluator usage and tracing", () => {
+  const replyWithUsage = (text: string, inputTokens?: number, outputTokens?: number) =>
+    ({ text, usage: { inputTokens, outputTokens } }) as const;
+
+  function modelReplying(...replies: (string | ReturnType<typeof replyWithUsage>)[]) {
+    const model: ChatModel = {
+      id: "fake:model-1",
+      complete: vi.fn(async () => replies.shift()!),
+    };
+    return model;
+  }
+
+  it("sums model calls and tokens across the repair attempt", async () => {
+    const broken = replyWithUsage("no json", 900, 40);
+    const fixed = replyWithUsage(JSON.stringify(valid), 1_000, 300);
+
+    const evaluation = await new LlmEvaluator(modelReplying(broken, fixed)).evaluate(input);
+
+    expect(evaluation.usage).toEqual({ modelCalls: 2, inputTokens: 1_900, outputTokens: 340 });
+  });
+
+  it("counts calls but leaves tokens unset when the provider reports none", async () => {
+    const evaluation = await new LlmEvaluator(modelReplying(JSON.stringify(valid))).evaluate(input);
+    expect(evaluation.usage).toEqual({ modelCalls: 1 });
+  });
+
+  it("leaves a token total unset if only some calls reported it", async () => {
+    const evaluation = await new LlmEvaluator(
+      modelReplying(replyWithUsage("no json"), replyWithUsage(JSON.stringify(valid), 10, 5)),
+    ).evaluate(input);
+    expect(evaluation.usage).toEqual({ modelCalls: 2, inputTokens: 10, outputTokens: 5 });
+  });
+});
+
+describe("LlmEvaluator spans", () => {
+  it("wraps every provider call in a llm.complete span with model and token attributes", async () => {
+    const model: ChatModel = {
+      id: "anthropic:claude-test",
+      complete: vi
+        .fn()
+        .mockResolvedValueOnce({ text: "no json", usage: { inputTokens: 5, outputTokens: 1 } })
+        .mockResolvedValueOnce({
+          text: JSON.stringify(valid),
+          usage: { inputTokens: 7, outputTokens: 2 },
+        }),
+    };
+    await new LlmEvaluator(model).evaluate(input);
+
+    const spans = tracing.spansNamed("llm.complete");
+    expect(spans.map((span) => span.attributes)).toEqual([
+      expect.objectContaining({
+        "gen_ai.request.model": "anthropic:claude-test",
+        "lattice.llm.attempt": 1,
+        "gen_ai.usage.input_tokens": 5,
+        "gen_ai.usage.output_tokens": 1,
+      }),
+      expect.objectContaining({
+        "lattice.llm.attempt": 2,
+        "gen_ai.usage.input_tokens": 7,
+        "gen_ai.usage.output_tokens": 2,
+      }),
+    ]);
+  });
+
+  it("marks the span as failed when the provider throws, and never records the prompt", async () => {
+    const model: ChatModel = {
+      id: "openai:x",
+      complete: vi.fn().mockRejectedValue(new EvaluationError("HTTP 503", "provider_error")),
+    };
+    await expect(new LlmEvaluator(model).evaluate(input)).rejects.toThrow("HTTP 503");
+
+    const [span] = tracing.spansNamed("llm.complete");
+    expect(span!.status.code).toBe(SpanStatusCode.ERROR);
+    expect(JSON.stringify(span!.attributes)).not.toContain(input.answer.content);
   });
 });

@@ -30,11 +30,22 @@ export type EvaluationInput = {
 
 export type DimensionEvaluation = { dimension: string; score: number; comment: string };
 
+/** What one evaluation cost, as far as the evaluator can tell. */
+export type EvaluationUsage = {
+  /** Provider calls made, including a repair attempt. */
+  modelCalls: number;
+  /** Tokens sent and received summed over those calls; absent when the provider did not say. */
+  inputTokens?: number;
+  outputTokens?: number;
+};
+
 export type Evaluation = {
   /** Two or three sentences: the verdict and the single most useful thing to improve. */
   summary: string;
   /** Exactly one entry per rubric dimension. */
   scores: DimensionEvaluation[];
+  /** Filled in by evaluators that call a model; the service stores it with the feedback. */
+  usage?: EvaluationUsage;
 };
 
 /** Thrown when an evaluator cannot produce a valid evaluation (bad output, provider error). */

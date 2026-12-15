@@ -4,6 +4,9 @@ import { isUniqueViolation } from "@/lib/db-errors";
 import type { PracticeAnswerView } from "@/lib/practice/service";
 import { refreshReviewCardForAnswer } from "@/lib/review/service";
 
+import { logger } from "@/lib/observability/logger";
+import { withSpan } from "@/lib/observability/tracing";
+
 import type { AnswerEvaluator, Evaluation } from "./evaluator";
 import { dimensionLabel, MIN_SCORE, overallScore, rubricFor } from "./rubric";
 
@@ -27,6 +30,16 @@ import { dimensionLabel, MIN_SCORE, overallScore, rubricFor } from "./rubric";
  */
 
 export { EMPTY_ANSWER_EVALUATOR_ID };
+
+const log = logger.child({ component: "feedback.service" });
+
+/** What an evaluation cost; stored on the feedback row (see `Feedback` in the schema). */
+type StoredUsage = {
+  latencyMs: number;
+  modelCalls: number;
+  inputTokens?: number;
+  outputTokens?: number;
+};
 
 /** Per-answer time budget for one evaluation, including the evaluator's own retries. */
 export const EVALUATION_TIMEOUT_MS = 90_000;
@@ -63,6 +76,7 @@ async function store(
   evaluation: Evaluation,
   evaluator: string,
   replace: boolean,
+  usage: StoredUsage,
 ): Promise<"created" | "skipped"> {
   const rubric = rubricFor(answer.question.category);
   const scores = Object.fromEntries(
@@ -74,6 +88,10 @@ async function store(
     summary: evaluation.summary,
     evaluator,
     rubricVersion: rubric.version,
+    latencyMs: usage.latencyMs,
+    modelCalls: usage.modelCalls,
+    inputTokens: usage.inputTokens ?? null,
+    outputTokens: usage.outputTokens ?? null,
     scores: {
       create: evaluation.scores.map(({ dimension, score, comment }) => ({
         dimension,
@@ -114,17 +132,52 @@ export async function evaluateAndStore(
   { replace = false }: { replace?: boolean } = {},
 ): Promise<"created" | "skipped"> {
   if (!needsModel(answer)) {
-    return store(prisma, answer, emptyAnswerEvaluation(answer), EMPTY_ANSWER_EVALUATOR_ID, replace);
+    return store(
+      prisma,
+      answer,
+      emptyAnswerEvaluation(answer),
+      EMPTY_ANSWER_EVALUATOR_ID,
+      replace,
+      {
+        latencyMs: 0,
+        modelCalls: 0,
+      },
+    );
   }
-  const evaluation = await evaluator.evaluate(
+  return withSpan(
+    "feedback.evaluate",
     {
-      question: answer.question,
-      answer: { content: answer.content, timeSpentSec: answer.timeSpentSec },
-      rubric: rubricFor(answer.question.category),
+      "lattice.answer_id": answer.id,
+      "lattice.evaluator": evaluator.id,
+      "lattice.question.category": answer.question.category,
+      "lattice.answer.chars": answer.content.length,
     },
-    { signal: AbortSignal.timeout(EVALUATION_TIMEOUT_MS) },
+    async (span) => {
+      const started = performance.now();
+      const { usage, ...evaluation } = await evaluator.evaluate(
+        {
+          question: answer.question,
+          answer: { content: answer.content, timeSpentSec: answer.timeSpentSec },
+          rubric: rubricFor(answer.question.category),
+        },
+        { signal: AbortSignal.timeout(EVALUATION_TIMEOUT_MS) },
+      );
+      const cost: StoredUsage = {
+        latencyMs: Math.round(performance.now() - started),
+        modelCalls: usage?.modelCalls ?? 0,
+        inputTokens: usage?.inputTokens,
+        outputTokens: usage?.outputTokens,
+      };
+      span.setAttributes({
+        "lattice.evaluation.latency_ms": cost.latencyMs,
+        "lattice.evaluation.model_calls": cost.modelCalls,
+        ...(cost.inputTokens !== undefined && { "gen_ai.usage.input_tokens": cost.inputTokens }),
+        ...(cost.outputTokens !== undefined && { "gen_ai.usage.output_tokens": cost.outputTokens }),
+      });
+      log.info("answer evaluated", { answerId: answer.id, evaluator: evaluator.id, ...cost });
+      return store(prisma, answer, evaluation, evaluator.id, replace, cost);
+    },
   );
-  return store(prisma, answer, evaluation, evaluator.id, replace);
 }
 
 /**
