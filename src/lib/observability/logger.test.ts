@@ -108,7 +108,7 @@ describe("createLogger", () => {
 
   it("renders dates as ISO strings and bigints as strings", () => {
     const { logger, lines } = capture();
-    logger.info("types", { at: new Date("2026-01-02T03:04:05.000Z"), n: 10n });
+    logger.info("types", { at: new Date("2026-01-02T03:04:05.000Z"), n: BigInt("10") });
     expect(lines()[0]).toMatchObject({ at: "2026-01-02T03:04:05.000Z", n: "10" });
   });
 

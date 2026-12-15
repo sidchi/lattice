@@ -200,10 +200,10 @@ describe("evaluation cost accounting", () => {
     const base = fixedEvaluator(4).evaluator;
     const metered: AnswerEvaluator = {
       id: base.id,
-      evaluate: async (input, options) => {
+      evaluate: async (input) => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         return {
-          ...(await base.evaluate(input, options)),
+          ...(await base.evaluate(input)),
           usage: { modelCalls: 2, inputTokens: 1_900, outputTokens: 340 },
         };
       },
