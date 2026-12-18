@@ -1,3 +1,4 @@
+import type { ExecutionEvidence } from "@/lib/coding/evidence";
 import type { Difficulty, QuestionCategory } from "@/generated/prisma/enums";
 
 import type { Rubric } from "./rubric";
@@ -24,7 +25,16 @@ export type EvaluationInput = {
     difficulty: Difficulty;
     timeLimitSec: number;
   };
-  answer: { content: string; timeSpentSec: number };
+  answer: {
+    content: string;
+    timeSpentSec: number;
+    /**
+     * The latest run of the question's example tests against exactly this code, as reported
+     * by the candidate's browser (roadmap item 16). Absent when the question is not runnable,
+     * the code was never run, or it was edited after the run.
+     */
+    execution?: ExecutionEvidence;
+  };
   rubric: Rubric;
 };
 
