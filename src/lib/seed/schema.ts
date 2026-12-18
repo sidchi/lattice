@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { Difficulty, QuestionCategory } from "@/generated/prisma/enums";
+import { codingExampleSchema, functionNameSchema, MAX_EXAMPLES } from "@/lib/coding/examples";
 
 const slug = z
   .string()
@@ -26,6 +27,12 @@ export const questionSeedSchema = z.object({
     .optional(),
   /** Company slugs; each must exist in the company list. */
   companies: z.array(slug),
+  /**
+   * Runnable coding questions (roadmap item 16): the function the candidate defines and the
+   * example tests the in-browser runner calls it with. Both or neither; coding only.
+   */
+  functionName: functionNameSchema.optional(),
+  examples: z.array(codingExampleSchema).min(1).max(MAX_EXAMPLES).optional(),
 });
 
 export type CompanySeed = z.infer<typeof companySeedSchema>;
@@ -105,6 +112,18 @@ export function validateSeedData(data: SeedData): SeedData {
     }
     for (const tag of question.companies.filter((t) => !known.has(t))) {
       issues.push(`question "${question.slug}" references unknown company "${tag}"`);
+    }
+  }
+
+  for (const question of questions) {
+    if ((question.functionName === undefined) !== (question.examples === undefined)) {
+      issues.push(`question "${question.slug}" needs both functionName and examples, or neither`);
+    }
+    if (question.examples && question.category !== QuestionCategory.CODING) {
+      issues.push(`question "${question.slug}" has examples but is not a coding question`);
+    }
+    for (const dup of duplicates((question.examples ?? []).map((example) => example.name))) {
+      issues.push(`question "${question.slug}" has two examples named "${dup}"`);
     }
   }
 

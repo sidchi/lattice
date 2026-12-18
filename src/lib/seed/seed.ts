@@ -1,5 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 
+import { serializeExample } from "@/lib/coding/examples";
+
 import { companies, questions } from "./questions";
 import { defaultTimeLimitSec, type SeedData, validateSeedData } from "./schema";
 
@@ -14,7 +16,7 @@ export const defaultSeedData: SeedData = { companies, questions };
 /**
  * Loads the question bank. Idempotent: companies and questions are upserted on their slugs,
  * so re-running after editing the seed data updates rows in place, and each question's
- * company tags are replaced with exactly the ones in the data.
+ * company tags and example tests are replaced with exactly the ones in the data.
  *
  * Questions that are no longer in the data are left alone on purpose: past answers
  * reference them (the FK is RESTRICT), and history should not vanish because a question
@@ -49,9 +51,17 @@ export async function seedQuestionBank(
       ).map((q) => q.slug),
     );
 
-    for (const { companies: tags, timeLimitSec, ...question } of valid.questions) {
+    for (const {
+      companies: tags,
+      timeLimitSec,
+      functionName,
+      examples,
+      ...question
+    } of valid.questions) {
       const fields = {
         ...question,
+        // Written explicitly so removing runnable tests from the seed clears them in the row.
+        functionName: functionName ?? null,
         timeLimitSec: timeLimitSec ?? defaultTimeLimitSec(question.category, question.difficulty),
       };
       const { id } = await tx.question.upsert({
@@ -60,6 +70,18 @@ export async function seedQuestionBank(
         update: fields,
         select: { id: true },
       });
+
+      await tx.codingExample.deleteMany({ where: { questionId: id } });
+      if (examples && examples.length > 0) {
+        await tx.codingExample.createMany({
+          data: examples.map((example, position) => ({
+            questionId: id,
+            position,
+            name: example.name,
+            ...serializeExample(example),
+          })),
+        });
+      }
 
       await tx.questionCompany.deleteMany({ where: { questionId: id } });
       if (tags.length > 0) {

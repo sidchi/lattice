@@ -1,3 +1,4 @@
+import { codingExamples } from "./coding-examples";
 import type { CompanySeed, QuestionSeed } from "./schema";
 
 /**
@@ -335,7 +336,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "two-sum",
     title: "Two sum",
     prompt:
-      "Given an array of integers and a target, return the indices of the two numbers that add up to the target. Aim for better than quadratic time and explain the trade-off you make.",
+      "Given an array of integers and a target, return the indices of the two numbers that add up to the target. Aim for better than quadratic time and explain the trade-off you make. Return the two indices in ascending order.",
     category: "CODING",
     difficulty: "EASY",
     companies: ["amazon", "google"],
@@ -344,7 +345,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "valid-parentheses",
     title: "Valid parentheses",
     prompt:
-      "Given a string containing only the characters ()[]{}, decide whether the brackets are balanced and correctly nested.",
+      "Given a string containing only the characters ()[]{}, decide whether the brackets are balanced and correctly nested. An empty string is balanced.",
     category: "CODING",
     difficulty: "EASY",
     companies: ["meta"],
@@ -353,7 +354,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "merge-intervals",
     title: "Merge intervals",
     prompt:
-      "Given a list of closed intervals, merge all overlapping intervals and return the result sorted by start.",
+      "Given a list of closed intervals, merge all overlapping intervals and return the result sorted by start. Closed intervals that share an endpoint, such as [1, 4] and [4, 5], overlap.",
     category: "CODING",
     difficulty: "MEDIUM",
     companies: ["google", "airbnb"],
@@ -380,7 +381,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "top-k-frequent",
     title: "Top K frequent elements",
     prompt:
-      "Return the k most frequent elements of an array. Compare a heap-based solution with bucket sort.",
+      "Return the k most frequent elements of an array. Compare a heap-based solution with bucket sort. Order the result by descending frequency, breaking ties with the smaller value first.",
     category: "CODING",
     difficulty: "MEDIUM",
     companies: ["meta", "datadog"],
@@ -424,7 +425,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "word-ladder",
     title: "Word ladder",
     prompt:
-      "Given a start word, an end word and a dictionary, find the length of the shortest transformation sequence that changes one letter at a time.",
+      "Given a start word, an end word and a dictionary, find the length of the shortest transformation sequence that changes one letter at a time. Count the words in the sequence, including both ends, and return 0 if there is none.",
     category: "CODING",
     difficulty: "HARD",
     companies: ["amazon"],
@@ -459,7 +460,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "meeting-rooms",
     title: "Minimum meeting rooms",
     prompt:
-      "Given meeting time intervals, return the minimum number of rooms needed so no two overlapping meetings share a room.",
+      "Given meeting time intervals, return the minimum number of rooms needed so no two overlapping meetings share a room. A meeting that ends at the moment another starts does not overlap it.",
     category: "CODING",
     difficulty: "MEDIUM",
     companies: ["microsoft", "airbnb"],
@@ -476,7 +477,7 @@ const coding: readonly QuestionSeed[] = [
     slug: "binary-search-rotated",
     title: "Search in a rotated sorted array",
     prompt:
-      "A sorted array of distinct integers was rotated at an unknown pivot. Find the index of a target in O(log n) time.",
+      "A sorted array of distinct integers was rotated at an unknown pivot. Find the index of a target in O(log n) time, or return -1 if it is absent.",
     category: "CODING",
     difficulty: "MEDIUM",
     companies: ["meta", "uber"],
@@ -493,4 +494,6 @@ const coding: readonly QuestionSeed[] = [
 ];
 
 /** The full question bank, in a stable order (seeding is order-independent). */
-export const questions: readonly QuestionSeed[] = [...systemDesign, ...behavioral, ...coding];
+export const questions: readonly QuestionSeed[] = [...systemDesign, ...behavioral, ...coding].map(
+  (question) => ({ ...question, ...codingExamples[question.slug] }),
+);

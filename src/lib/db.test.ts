@@ -31,6 +31,7 @@ describe("committed migrations", () => {
     FeedbackBudget: Prisma.FeedbackBudgetScalarFieldEnum,
     FeedbackJob: Prisma.FeedbackJobScalarFieldEnum,
     ReviewCard: Prisma.ReviewCardScalarFieldEnum,
+    CodingExample: Prisma.CodingExampleScalarFieldEnum,
   };
 
   async function tables(): Promise<string[]> {

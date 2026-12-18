@@ -133,3 +133,48 @@ describe("defaultTimeLimitSec", () => {
     ).toEqual([20 * 60, 30 * 60, 45 * 60]);
   });
 });
+
+describe("runnable question validation", () => {
+  const coding: QuestionSeed = {
+    ...question,
+    slug: "add-two",
+    category: "CODING",
+    functionName: "add",
+    examples: [{ name: "small", args: [1, 2], expected: 3 }],
+  };
+  const check = (q: QuestionSeed) =>
+    issuesOf(() => validateSeedData({ companies: [company], questions: [q] }));
+
+  it("accepts a coding question with a function and examples", () => {
+    expect(() => validateSeedData({ companies: [company], questions: [coding] })).not.toThrow();
+  });
+
+  it("needs a function name and examples together", () => {
+    expect(check({ ...coding, functionName: undefined })).toEqual([
+      'question "add-two" needs both functionName and examples, or neither',
+    ]);
+    expect(check({ ...coding, examples: undefined })).toEqual([
+      'question "add-two" needs both functionName and examples, or neither',
+    ]);
+  });
+
+  it("only allows examples on coding questions", () => {
+    expect(check({ ...coding, category: "BEHAVIORAL" })).toEqual([
+      'question "add-two" has examples but is not a coding question',
+    ]);
+  });
+
+  it("rejects duplicate example names, because results are matched by name", () => {
+    const dup = { name: "small", args: [2, 2], expected: 4 };
+    expect(check({ ...coding, examples: [...coding.examples!, dup] })).toEqual([
+      'question "add-two" has two examples named "small"',
+    ]);
+  });
+
+  it("rejects an unsafe function name and non-JSON values", () => {
+    expect(check({ ...coding, functionName: "add(); steal()" })[0]).toMatch(/functionName/);
+    expect(
+      check({ ...coding, examples: [{ name: "x", args: [Number.NaN], expected: 1 }] })[0],
+    ).toMatch(/examples/);
+  });
+});
