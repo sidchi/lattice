@@ -104,7 +104,7 @@ async function practice(page: Page, { slug, title, minutes, answer }: TourAnswer
   const editor = page.getByLabel("Your answer");
   await editor.fill(answer.join("\n\n"));
   await page.getByRole("button", { name: "Save now" }).click();
-  await expect(page.getByRole("status")).toHaveText(/^Saved at /);
+  await expect(page.getByRole("status", { name: "Save status" })).toHaveText(/^Saved at /);
   await editor.evaluate((element) => (element.scrollTop = 0));
 }
 

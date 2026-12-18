@@ -107,11 +107,14 @@ test.describe("keyboard", () => {
     await page.getByLabel("Your answer").focus();
     await page.keyboard.type("Sort by start, then merge overlapping intervals in one pass.");
 
-    // Tab from the editor to Save now, then Submit.
+    // Tab from the editor through Run examples (merge-intervals is runnable) to Save now,
+    // then Submit.
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Run examples" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Save now" })).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("status")).toHaveText(/^Saved at /);
+    await expect(page.getByRole("status", { name: "Save status" })).toHaveText(/^Saved at /);
 
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Submit", exact: true })).toBeFocused();
