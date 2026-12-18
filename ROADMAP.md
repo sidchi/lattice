@@ -24,7 +24,7 @@ operate. Numbering continues from v1 so every item keeps a unique number.
 - [x] 13. Asynchronous feedback: a feedback job table drained by a worker route (Vercel Cron and on-demand), retries with backoff and a dead-letter state, status polling on the review page, so requests no longer wait on the model
 - [x] 14. Spaced-repetition review queue: schedule questions for re-practice from feedback scores (SM-2-style intervals), "Due for review" on the dashboard, start a session from due questions
 - [x] 15. Observability: structured JSON logs with request IDs, OpenTelemetry traces around server actions, database queries and LLM calls, token and latency accounting stored with each evaluation
-- [ ] 16. Runnable coding answers: an in-browser JavaScript runner in a Web Worker with a time limit, example tests per coding question in the seed, test results passed to the evaluator as evidence
+- [x] 16. Runnable coding answers: an in-browser JavaScript runner in a Web Worker with a time limit, example tests per coding question in the seed, test results passed to the evaluator as evidence
 - [ ] 17. Question authoring: an admin role, create and edit questions with validation, question versions so past answers keep the prompt they were asked, JSON import/export
 - [ ] 18. Account data rights: export all sessions, answers and feedback as JSON; self-service account deletion with cascade tests on both databases
 - [ ] 19. Performance budgets: Lighthouse CI on key pages, a JavaScript bundle budget, query-count assertions for the history and question-bank pages, documented results
