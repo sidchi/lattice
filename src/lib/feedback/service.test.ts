@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { fingerprint } from "@/lib/coding/fingerprint";
 import { seedQuestionBank } from "@/lib/seed/seed";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
 import { blockingEvaluator, fixedEvaluator } from "@/test/feedback";
@@ -303,5 +304,46 @@ describe("getSessionFeedback", () => {
     const { id, answerIds } = await session();
     await evaluateAll(answerIds, fixedEvaluator().evaluator);
     expect((await getSessionFeedback(db.prisma, otherUserId, id)).size).toBe(0);
+  });
+});
+
+describe("example-run evidence", () => {
+  const code = "const twoSum = (nums, target) => [0, 1];";
+  const stored = (answerCode: string) =>
+    JSON.stringify({
+      codeFingerprint: fingerprint(answerCode),
+      ranAt: "2026-12-18T04:00:00.000Z",
+      status: "completed",
+      total: 1,
+      results: [
+        { name: "basic", passed: true, input: "[[2,7],9]", expected: "[0,1]", actual: "[0,1]" },
+      ],
+    });
+
+  async function codingAnswer(content: string, runEvidence: string | null) {
+    const { answerIds } = await session([{ question: "two-sum", content }]);
+    await db.prisma.answer.update({ where: { id: answerIds[0]! }, data: { runEvidence } });
+    return evaluableAnswer(db.prisma, answerIds[0]!);
+  }
+
+  it("hands the evaluator the run of exactly this code", async () => {
+    const answer = await codingAnswer(code, stored(code));
+    const { evaluator, inputs } = fixedEvaluator(4);
+    await evaluateAndStore(db.prisma, answer, evaluator);
+    expect(inputs[0]?.answer.execution).toMatchObject({ status: "completed", total: 1 });
+  });
+
+  it("withholds a run of code that was edited afterwards", async () => {
+    const answer = await codingAnswer(`${code} // edited`, stored(code));
+    const { evaluator, inputs } = fixedEvaluator(4);
+    await evaluateAndStore(db.prisma, answer, evaluator);
+    expect(inputs[0]?.answer).not.toHaveProperty("execution");
+  });
+
+  it("passes no evidence for an answer that was never run", async () => {
+    const answer = await codingAnswer(code, null);
+    const { evaluator, inputs } = fixedEvaluator(4);
+    await evaluateAndStore(db.prisma, answer, evaluator);
+    expect(inputs[0]?.answer).not.toHaveProperty("execution");
   });
 });

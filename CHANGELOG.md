@@ -9,6 +9,16 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Runnable coding answers**: ten coding questions now carry example tests. "Run examples"
+  calls the candidate's JavaScript function in a throwaway Web Worker (5 second limit, so an
+  infinite loop is stopped and the example that hung is named), shows pass/fail per example, and
+  saves the run with the answer. The server re-derives the stored evidence from the question's
+  own examples and ties it to a fingerprint of the exact code, and the feedback prompt gets it
+  as a labelled, self-reported `<execution_evidence>` block. New `CodingExample` table,
+  `Question.functionName` and `Answer.runEvidence` (a migration for each database), and a
+  reference solution per question in CI so a wrong expected value cannot ship
+  ([design notes](docs/coding-runner.md)).
+
 - **Observability**: structured JSON logs with request IDs (`x-request-id` is adopted or
   generated, validated, and echoed on responses), OpenTelemetry spans around routes, server
   actions, feedback jobs, evaluations, LLM calls and database queries (exported over OTLP when

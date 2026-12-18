@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { reportedRunSchema } from "@/lib/coding/evidence";
 import { categoryOptions, difficultyOptions } from "@/lib/questions/filters";
 
 import { MAX_ANSWER_LENGTH, MAX_QUESTIONS, MIN_QUESTIONS } from "./limits";
@@ -58,6 +59,8 @@ export const answerDraftSchema = z.object({
   answerId: z.string().min(1).max(64),
   content: z.string().max(MAX_ANSWER_LENGTH),
   timeSpentSec: z.number().int().min(0).max(MAX_SESSION_SEC),
+  /** The latest in-browser run of a coding answer's examples (roadmap item 16), if any. */
+  evidence: reportedRunSchema.optional(),
 });
 
 export type AnswerDraft = z.infer<typeof answerDraftSchema>;

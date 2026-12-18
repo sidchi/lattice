@@ -10,6 +10,7 @@ import { FeedbackProgress } from "@/components/feedback/feedback-progress";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
 import { PracticeRunner } from "@/components/practice/practice-runner";
 import { QuestionBadges } from "@/components/questions/question-badges";
+import { describeEvidence } from "@/lib/coding/evidence";
 import { getPrisma } from "@/lib/db";
 import { type AnswerFeedbackProgress, getFeedbackProgress } from "@/lib/feedback/jobs";
 import { kickFeedbackWorker } from "@/app/practice/feedback-worker";
@@ -184,6 +185,11 @@ export default async function PracticeSessionPage({
             ) : (
               <p className="text-muted italic">No answer written.</p>
             )}
+            {answer.evidence ? (
+              <p className="text-muted text-sm">
+                Example tests: {describeEvidence(answer.evidence)}
+              </p>
+            ) : null}
             {notes.get(answer.id) && <p className="text-muted text-sm">{notes.get(answer.id)}</p>}
             {feedback.has(answer.id) && <FeedbackPanel feedback={feedback.get(answer.id)!} />}
           </li>

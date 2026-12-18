@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { RunReport } from "@/lib/coding/execute";
+import { fingerprint } from "@/lib/coding/fingerprint";
 import type { PracticeAnswerView } from "@/lib/practice/service";
 
 import { AUTOSAVE_INTERVAL_MS, PracticeRunner, type PracticeRunnerProps } from "./practice-runner";
@@ -13,6 +15,7 @@ function answer(id: string, position: number, title: string): PracticeAnswerView
     position,
     content: "",
     timeSpentSec: 0,
+    evidence: null,
     question: {
       slug: id,
       title,
@@ -20,6 +23,8 @@ function answer(id: string, position: number, title: string): PracticeAnswerView
       category: "SYSTEM_DESIGN",
       difficulty: "MEDIUM",
       timeLimitSec: 300,
+      functionName: null,
+      examples: [],
     },
   };
 }
@@ -252,5 +257,190 @@ describe("PracticeRunner", () => {
     const dirty = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(dirty);
     expect(dirty.defaultPrevented).toBe(true);
+  });
+});
+
+describe("PracticeRunner example tests", () => {
+  const code = "const twoSum = () => [0, 1];";
+  const coding: PracticeAnswerView = {
+    ...answer("c1", 0, "Two sum"),
+    question: {
+      ...answer("c1", 0, "Two sum").question,
+      category: "CODING",
+      functionName: "twoSum",
+      examples: [
+        { name: "basic", args: [[2, 7], 9], expected: [0, 1] },
+        { name: "duplicates", args: [[3, 3], 6], expected: [0, 1] },
+      ],
+    },
+  };
+  const passing: RunReport = {
+    status: "completed",
+    results: [
+      { name: "basic", passed: true, actual: "[0,1]" },
+      { name: "duplicates", passed: false, actual: "[1,0]" },
+    ],
+  };
+
+  const runnerWith = (report: RunReport | Promise<RunReport> = passing, answers = [coding]) => {
+    const runExamples = vi.fn(async () => report);
+    return { runExamples, ...setup({ answers, runExamples }) };
+  };
+  const runButton = () => screen.getByRole("button", { name: /Run examples|Running/ });
+
+  it("offers no example panel on questions without a function", () => {
+    setup();
+    expect(screen.queryByRole("button", { name: "Run examples" })).not.toBeInTheDocument();
+  });
+
+  it("lists the examples with the call and the expected value before anything runs", () => {
+    runnerWith();
+    expect(screen.getByRole("heading", { name: "Example tests" })).toBeInTheDocument();
+    expect(screen.getByText("twoSum", { selector: "code" })).toBeInTheDocument();
+    expect(screen.getByText(/twoSum\(\[2,7\], 9\) should return \[0,1\]/)).toBeInTheDocument();
+    expect(screen.queryByText("Passed")).not.toBeInTheDocument();
+  });
+
+  it("runs the editor's code with the question's examples and shows each outcome as text", async () => {
+    const { runExamples } = runnerWith();
+    fireEvent.change(editor(), { target: { value: code } });
+    fireEvent.click(runButton());
+    await advance(0);
+
+    expect(runExamples).toHaveBeenCalledWith({
+      code,
+      functionName: "twoSum",
+      examples: coding.question.examples,
+    });
+    expect(screen.getByText("Passed")).toBeInTheDocument();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Returned [1,0]")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Example results" })).toHaveTextContent(
+      "1 of 2 examples passed.",
+    );
+  });
+
+  it("disables the button while the examples run", async () => {
+    let finish!: (report: RunReport) => void;
+    runnerWith(new Promise<RunReport>((resolve) => (finish = resolve)));
+    fireEvent.click(runButton());
+    await advance(0);
+    expect(runButton()).toBeDisabled();
+    expect(runButton()).toHaveTextContent("Running…");
+
+    finish(passing);
+    await advance(0);
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("explains a compile error instead of listing results", async () => {
+    runnerWith({ status: "compile_error", message: "SyntaxError: Unexpected token", results: [] });
+    fireEvent.click(runButton());
+    await advance(0);
+    expect(screen.getByRole("status", { name: "Example results" })).toHaveTextContent(
+      "SyntaxError: Unexpected token",
+    );
+    expect(screen.queryByText("Passed")).not.toBeInTheDocument();
+  });
+
+  it("marks examples a timed-out run never reached", async () => {
+    runnerWith({
+      status: "timeout",
+      message: "Stopped after 5s.",
+      results: [{ name: "basic", passed: false, error: "Did not finish within 5s." }],
+    });
+    fireEvent.click(runButton());
+    await advance(0);
+    expect(screen.getByText("Did not finish within 5s.")).toBeInTheDocument();
+    expect(screen.getByText("Not run")).toBeInTheDocument();
+  });
+
+  it("sends the run once, with the next autosave, and not again", async () => {
+    const { save } = runnerWith();
+    fireEvent.change(editor(), { target: { value: code } });
+    fireEvent.click(runButton());
+    await advance(AUTOSAVE_INTERVAL_MS);
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![1]).toEqual([
+      {
+        answerId: "c1",
+        content: code,
+        timeSpentSec: 15,
+        evidence: {
+          codeFingerprint: fingerprint(code),
+          status: "completed",
+          results: passing.results,
+        },
+      },
+    ]);
+
+    fireEvent.change(editor(), { target: { value: `${code} ` } });
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+    await advance(0);
+    expect(save.mock.calls[1]![1][0]).not.toHaveProperty("evidence");
+  });
+
+  it("keeps a run unsent if the save fails, and retries it", async () => {
+    const { save } = runnerWith();
+    save.mockResolvedValueOnce({ ok: false, error: "invalid_request" });
+    fireEvent.change(editor(), { target: { value: code } });
+    fireEvent.click(runButton());
+    await advance(AUTOSAVE_INTERVAL_MS * 2);
+
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]![1][0]).toHaveProperty("evidence");
+  });
+
+  it("treats results as out of date once the code is edited, and does not send them", async () => {
+    const { save } = runnerWith();
+    fireEvent.change(editor(), { target: { value: code } });
+    fireEvent.click(runButton());
+    await advance(0);
+    expect(screen.getByText("Passed")).toBeInTheDocument();
+
+    fireEvent.change(editor(), { target: { value: `${code}\n// more` } });
+    expect(screen.queryByText("Passed")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Example results" })).toHaveTextContent(
+      /changed since the last run/,
+    );
+
+    await advance(AUTOSAVE_INTERVAL_MS);
+    expect(save.mock.calls[0]![1][0]).not.toHaveProperty("evidence");
+  });
+
+  it("shows the stored run of unchanged code after a reload", () => {
+    const stored: PracticeAnswerView = {
+      ...coding,
+      content: code,
+      evidence: {
+        codeFingerprint: fingerprint(code),
+        ranAt: "2026-12-18T04:00:00.000Z",
+        status: "completed",
+        total: 2,
+        results: [
+          { name: "basic", passed: true, input: "[[2,7],9]", expected: "[0,1]", actual: "[0,1]" },
+          {
+            name: "duplicates",
+            passed: true,
+            input: "[[3,3],6]",
+            expected: "[0,1]",
+            actual: "[0,1]",
+          },
+        ],
+      },
+    };
+    setup({ answers: [stored] });
+    expect(screen.getByRole("status", { name: "Example results" })).toHaveTextContent(
+      "2 of 2 examples passed.",
+    );
+  });
+
+  it("cannot run once time is up", async () => {
+    const { runExamples } = runnerWith();
+    await advance(600_000);
+    expect(runButton()).toBeDisabled();
+    fireEvent.click(runButton());
+    expect(runExamples).not.toHaveBeenCalled();
   });
 });

@@ -118,3 +118,83 @@ describe("seedQuestionBank", () => {
     ]);
   });
 });
+
+describe("runnable coding questions", () => {
+  const runnable: QuestionSeed = {
+    slug: "add-two",
+    title: "Add two numbers",
+    prompt: "Write a function that adds two numbers and returns the sum.",
+    category: "CODING",
+    difficulty: "EASY",
+    companies: [],
+    functionName: "add",
+    examples: [
+      { name: "small", args: [1, 2], expected: 3 },
+      { name: "negative", args: [-1, 1], expected: 0 },
+    ],
+  };
+  const data = (question: QuestionSeed) => ({ companies: [], questions: [question] });
+
+  it("stores the function name and the examples in order, as JSON text", async () => {
+    await seedQuestionBank(db.prisma, data(runnable));
+
+    const row = await db.prisma.question.findUniqueOrThrow({
+      where: { slug: "add-two" },
+      select: {
+        functionName: true,
+        examples: {
+          orderBy: { position: "asc" },
+          select: { position: true, name: true, args: true, expected: true },
+        },
+      },
+    });
+    expect(row).toEqual({
+      functionName: "add",
+      examples: [
+        { position: 0, name: "small", args: "[1,2]", expected: "3" },
+        { position: 1, name: "negative", args: "[-1,1]", expected: "0" },
+      ],
+    });
+  });
+
+  it("replaces examples on re-seed and clears them when they are removed", async () => {
+    await seedQuestionBank(db.prisma, data(runnable));
+    await seedQuestionBank(
+      db.prisma,
+      data({ ...runnable, examples: [{ name: "only", args: [2, 2], expected: 4 }] }),
+    );
+    expect((await db.prisma.codingExample.findMany()).map((example) => example.name)).toEqual([
+      "only",
+    ]);
+
+    const plain: QuestionSeed = { ...runnable, functionName: undefined, examples: undefined };
+    await seedQuestionBank(db.prisma, data(plain));
+    expect(await db.prisma.codingExample.count()).toBe(0);
+    expect(
+      (await db.prisma.question.findUniqueOrThrow({ where: { slug: "add-two" } })).functionName,
+    ).toBeNull();
+  });
+
+  it("seeds examples for the bank's runnable questions and leaves the rest free-text", async () => {
+    await seedQuestionBank(db.prisma);
+    const runnableRows = await db.prisma.question.findMany({
+      where: { functionName: { not: null } },
+      select: { slug: true, category: true, _count: { select: { examples: true } } },
+    });
+    expect(runnableRows.length).toBeGreaterThanOrEqual(10);
+    for (const row of runnableRows) {
+      expect(row.category).toBe("CODING");
+      expect(row._count.examples).toBeGreaterThanOrEqual(5);
+    }
+    const design = await db.prisma.question.findFirstOrThrow({
+      where: { category: "SYSTEM_DESIGN" },
+    });
+    expect(design.functionName).toBeNull();
+  });
+
+  it("deletes a question's examples with the question", async () => {
+    await seedQuestionBank(db.prisma, data(runnable));
+    await db.prisma.question.delete({ where: { slug: "add-two" } });
+    expect(await db.prisma.codingExample.count()).toBe(0);
+  });
+});

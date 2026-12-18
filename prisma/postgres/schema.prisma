@@ -94,14 +94,41 @@ model Question {
   difficulty   Difficulty
   /// Suggested time box for a mock interview, in seconds.
   timeLimitSec Int
+  /// Runnable coding questions only (roadmap item 16): the function the candidate defines,
+  /// which the in-browser runner calls with each example's arguments. Null when the question
+  /// is not runnable.
+  functionName String?
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
 
   companies   QuestionCompany[]
   answers     Answer[]
   reviewCards ReviewCard[]
+  examples    CodingExample[]
 
   @@index([category, difficulty])
+}
+
+/// One example test of a runnable coding question (roadmap item 16). `args` and `expected`
+/// are JSON text, validated on the way in (src/lib/coding/examples.ts): the schema stays free
+/// of JSON column types so it is identical on SQLite and Postgres.
+model CodingExample {
+  id         String   @id @default(cuid())
+  questionId String
+  /// Display order within the question, starting at 0.
+  position   Int
+  /// Short label shown in results, unique per question (results are matched back by name).
+  name       String
+  /// JSON array of the arguments the function is called with.
+  args       String
+  /// JSON value the function must return (deep equality).
+  expected   String
+  createdAt  DateTime @default(now())
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, position])
+  @@unique([questionId, name])
 }
 
 /// Explicit many-to-many join so the composite key and index are visible in migrations
@@ -146,6 +173,10 @@ model Answer {
   /// Time actually spent on this answer, tracked client-side and saved with progress.
   timeSpentSec Int       @default(0)
   submittedAt  DateTime?
+  /// JSON text: the latest run of the question's examples against this answer's code, as
+  /// reported by the browser runner and normalized by the server (src/lib/coding/evidence.ts).
+  /// Carries a fingerprint of the code it ran, so it is ignored once the answer changes.
+  runEvidence  String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

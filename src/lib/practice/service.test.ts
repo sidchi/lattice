@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { PracticeSessionStatus } from "@/generated/prisma/enums";
+import type { ReportedRun } from "@/lib/coding/evidence";
+import { fingerprint } from "@/lib/coding/fingerprint";
 import { seedQuestionBank } from "@/lib/seed/seed";
 import type { SeedData } from "@/lib/seed/schema";
 import { createTestDatabase, type TestDatabase } from "@/test/db";
@@ -40,6 +42,11 @@ const fixture: SeedData = {
       difficulty: "EASY",
       timeLimitSec: 20 * MIN,
       companies: [],
+      functionName: "twoSum",
+      examples: [
+        { name: "basic", args: [[2, 7], 9], expected: [0, 1] },
+        { name: "duplicates", args: [[3, 3], 6], expected: [0, 1] },
+      ],
     },
     {
       slug: "lru",
@@ -491,5 +498,153 @@ describe("finalizeExpiredSessions", () => {
     expect(rows.find((row) => row.userId === bob)?.status).toBe(PracticeSessionStatus.IN_PROGRESS);
 
     expect(await finalizeExpiredSessions(db.prisma, alice, at(25 * MIN))).toBe(0);
+  });
+});
+
+describe("example runs (runnable coding questions)", () => {
+  const code = "const twoSum = (nums, target) => [0, 1];";
+  const run = (overrides: Partial<ReportedRun> = {}): ReportedRun => ({
+    codeFingerprint: fingerprint(code),
+    status: "completed",
+    results: [
+      { name: "basic", passed: true, actual: "[0,1]" },
+      { name: "duplicates", passed: true, actual: "[0,1]" },
+    ],
+    ...overrides,
+  });
+
+  it("exposes the question's function and examples, in order, and no evidence before a run", async () => {
+    const { id } = await startOne();
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(0))).answers;
+    expect(answer?.evidence).toBeNull();
+    expect(answer?.question.functionName).toBe("twoSum");
+    expect(answer?.question.examples).toEqual([
+      { name: "basic", args: [[2, 7], 9], expected: [0, 1] },
+      { name: "duplicates", args: [[3, 3], 6], expected: [0, 1] },
+    ]);
+  });
+
+  it("leaves other questions without a function or examples", async () => {
+    const { id } = await startOne("design-cache");
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(0))).answers;
+    expect(answer?.question.functionName).toBeNull();
+    expect(answer?.question.examples).toEqual([]);
+  });
+
+  it("stores a run with the code it ran, enriched from the question's examples", async () => {
+    const { id, answerId } = await startOne();
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [{ answerId, content: code, timeSpentSec: 60, evidence: run() }],
+      at(60),
+    );
+
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(61))).answers;
+    expect(answer?.evidence).toMatchObject({
+      status: "completed",
+      ranAt: at(60).now.toISOString(),
+      total: 2,
+      results: [
+        { name: "basic", passed: true, input: "[[2,7],9]", expected: "[0,1]" },
+        { name: "duplicates", passed: true, input: "[[3,3],6]", expected: "[0,1]" },
+      ],
+    });
+  });
+
+  it("drops a run whose fingerprint does not match the code being saved", async () => {
+    const { id, answerId } = await startOne();
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [{ answerId, content: `${code} // changed`, timeSpentSec: 60, evidence: run() }],
+      at(60),
+    );
+    const stored = await db.prisma.answer.findUniqueOrThrow({ where: { id: answerId } });
+    expect(stored.runEvidence).toBeNull();
+    expect(stored.content).toBe(`${code} // changed`);
+  });
+
+  it("stops reporting a run once the code is edited, without needing a new run", async () => {
+    const { id, answerId } = await startOne();
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [{ answerId, content: code, timeSpentSec: 60, evidence: run() }],
+      at(60),
+    );
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [{ answerId, content: `${code}\n`, timeSpentSec: 90 }],
+      at(90),
+    );
+
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(91))).answers;
+    expect(answer?.evidence).toBeNull();
+  });
+
+  it("keeps the stored run when a later autosave carries no run", async () => {
+    const { id, answerId } = await startOne();
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [{ answerId, content: code, timeSpentSec: 60, evidence: run() }],
+      at(60),
+    );
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [{ answerId, content: code, timeSpentSec: 90 }],
+      at(90),
+    );
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(91))).answers;
+    expect(answer?.evidence?.results).toHaveLength(2);
+  });
+
+  it("ignores reported results for examples the question does not have", async () => {
+    const { id, answerId } = await startOne();
+    await saveProgress(
+      db.prisma,
+      alice,
+      id,
+      [
+        {
+          answerId,
+          content: code,
+          timeSpentSec: 60,
+          evidence: run({
+            results: [
+              { name: "basic", passed: false },
+              { name: "made up", passed: true },
+            ],
+          }),
+        },
+      ],
+      at(60),
+    );
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(61))).answers;
+    expect(answer?.evidence?.results.map((result) => result.name)).toEqual(["basic"]);
+  });
+
+  it("keeps the run submitted with the final answers", async () => {
+    const { id, answerId } = await startOne();
+    unwrap(
+      await submitSession(
+        db.prisma,
+        alice,
+        id,
+        [{ answerId, content: code, timeSpentSec: 60, evidence: run() }],
+        at(60),
+      ),
+    );
+    const [answer] = unwrap(await getSession(db.prisma, alice, id, at(61))).answers;
+    expect(answer?.evidence?.status).toBe("completed");
   });
 });

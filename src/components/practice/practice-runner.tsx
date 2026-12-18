@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { QuestionBadges } from "@/components/questions/question-badges";
 import type { SaveResult } from "@/app/practice/actions";
+import { fingerprint } from "@/lib/coding/fingerprint";
+import type { RunReport, RunRequest } from "@/lib/coding/execute";
+import { renderValue } from "@/lib/coding/value";
+import { runInWorker } from "@/lib/coding/worker-client";
 import { MAX_ANSWER_LENGTH } from "@/lib/practice/limits";
 import type { AnswerDraft } from "@/lib/practice/schemas";
 import type { PracticeAnswerView } from "@/lib/practice/service";
@@ -29,7 +33,12 @@ export type PracticeRunnerProps = {
   answers: PracticeAnswerView[];
   save: SaveFn;
   submit: SaveFn;
+  /** Runs a coding answer's examples; the real sandboxed Web Worker unless a test replaces it. */
+  runExamples?: (request: RunRequest) => Promise<RunReport>;
 };
+
+/** The latest run of one answer's examples, and which code it ran. */
+type RunView = RunReport & { fingerprint: string };
 
 type SaveStatus =
   | { kind: "idle" }
@@ -70,6 +79,7 @@ export function PracticeRunner({
   answers,
   save,
   submit,
+  runExamples = runInWorker,
 }: PracticeRunnerProps) {
   const deadlineDate = useRef(new Date(deadline)).current;
   const offset = useRef(clockOffsetMs(new Date(serverNow), new Date())).current;
@@ -81,6 +91,26 @@ export function PracticeRunner({
   );
   const [remaining, setRemaining] = useState(() => remainingSeconds(deadlineDate, serverClock()));
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
+  const [runs, setRuns] = useState<Record<string, RunView>>(() =>
+    Object.fromEntries(
+      answers.flatMap((answer) =>
+        answer.evidence
+          ? [
+              [
+                answer.id,
+                {
+                  fingerprint: answer.evidence.codeFingerprint,
+                  status: answer.evidence.status,
+                  message: answer.evidence.message,
+                  results: answer.evidence.results,
+                },
+              ],
+            ]
+          : [],
+      ),
+    ),
+  );
+  const [runningId, setRunningId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -89,6 +119,9 @@ export function PracticeRunner({
   const spentRef = useRef<Record<string, number>>(
     Object.fromEntries(answers.map((answer) => [answer.id, answer.timeSpentSec])),
   );
+  const runsRef = useRef(runs);
+  /** Answers whose latest run has not reached the server yet. */
+  const unsentRunsRef = useRef(new Set<string>());
   const activeRef = useRef(active);
   const lastAccrualRef = useRef(Date.now());
   const dirtyRef = useRef(false);
@@ -120,12 +153,32 @@ export function PracticeRunner({
 
   const drafts = useCallback((): AnswerDraft[] => {
     accrue();
-    return answers.map((answer) => ({
-      answerId: answer.id,
-      content: contentsRef.current[answer.id] ?? "",
-      timeSpentSec: Math.floor(spentRef.current[answer.id] ?? 0),
-    }));
+    return answers.map((answer) => {
+      const content = contentsRef.current[answer.id] ?? "";
+      const run = runsRef.current[answer.id];
+      // A run is sent once, and only while it still matches the code being saved.
+      const evidence =
+        run && unsentRunsRef.current.has(answer.id) && run.fingerprint === fingerprint(content)
+          ? {
+              codeFingerprint: run.fingerprint,
+              status: run.status,
+              ...(run.message !== undefined && { message: run.message }),
+              results: run.results,
+            }
+          : undefined;
+      return {
+        answerId: answer.id,
+        content,
+        timeSpentSec: Math.floor(spentRef.current[answer.id] ?? 0),
+        ...(evidence && { evidence }),
+      };
+    });
   }, [accrue, answers]);
+
+  /** Marks the runs in a successfully saved batch as delivered. */
+  const markSent = useCallback((saved: AnswerDraft[]) => {
+    for (const draft of saved) if (draft.evidence) unsentRunsRef.current.delete(draft.answerId);
+  }, []);
 
   const flush = useCallback(async () => {
     if (finishedRef.current || inFlightRef.current || !dirtyRef.current) return;
@@ -133,8 +186,10 @@ export function PracticeRunner({
     dirtyRef.current = false;
     setStatus({ kind: "saving" });
     try {
-      const result = await save(sessionId, drafts());
+      const batch = drafts();
+      const result = await save(sessionId, batch);
       if (result.ok) {
+        markSent(batch);
         setStatus({ kind: "saved", at: new Date(result.savedAt) });
       } else {
         // Keep the edits marked unsaved so the next tick retries (unless the session is over).
@@ -150,7 +205,7 @@ export function PracticeRunner({
     } finally {
       inFlightRef.current = false;
     }
-  }, [save, sessionId, drafts]);
+  }, [save, sessionId, drafts, markSent]);
 
   const finish = useCallback(async () => {
     if (finishedRef.current) return;
@@ -205,6 +260,24 @@ export function PracticeRunner({
     (confirming ? confirmButtonRef : submitButtonRef).current?.focus();
   }, [confirming]);
 
+  const runCurrent = async () => {
+    const target = answers[activeRef.current]!;
+    const { functionName, examples } = target.question;
+    if (!functionName || runningId !== null || finishedRef.current) return;
+    const code = contentsRef.current[target.id] ?? "";
+    setRunningId(target.id);
+    try {
+      const report = await runExamples({ code, functionName, examples });
+      const view: RunView = { ...report, fingerprint: fingerprint(code) };
+      runsRef.current = { ...runsRef.current, [target.id]: view };
+      unsentRunsRef.current.add(target.id);
+      dirtyRef.current = true;
+      setRuns(runsRef.current);
+    } finally {
+      setRunningId(null);
+    }
+  };
+
   const toggleConfirm = (open: boolean) => {
     moveFocusRef.current = true;
     setConfirming(open);
@@ -229,6 +302,8 @@ export function PracticeRunner({
   const current = answers[active]!;
   const content = contents[current.id] ?? "";
   const locked = submitting || remaining === 0;
+  const run = runs[current.id];
+  const runIsCurrent = run !== undefined && run.fingerprint === fingerprint(content);
 
   return (
     <div className="flex flex-col gap-6">
@@ -247,7 +322,7 @@ export function PracticeRunner({
               ? "Less than five minutes left."
               : ""}
         </p>
-        <p role="status" className="text-muted text-sm">
+        <p role="status" aria-label="Save status" className="text-muted text-sm">
           {status.kind === "saving" && "Saving…"}
           {status.kind === "saved" &&
             `Saved at ${status.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
@@ -300,6 +375,18 @@ export function PracticeRunner({
           {content.length.toLocaleString()} / {MAX_ANSWER_LENGTH.toLocaleString()} characters
         </p>
       </div>
+
+      {current.question.functionName ? (
+        <ExamplePanel
+          functionName={current.question.functionName}
+          examples={current.question.examples}
+          run={runIsCurrent ? run : undefined}
+          stale={run !== undefined && !runIsCurrent}
+          running={runningId === current.id}
+          disabled={locked || runningId !== null}
+          onRun={() => void runCurrent()}
+        />
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-3">
         <button
@@ -357,5 +444,101 @@ export function PracticeRunner({
         )}
       </div>
     </div>
+  );
+}
+
+type ExamplePanelProps = {
+  functionName: string;
+  examples: PracticeAnswerView["question"]["examples"];
+  /** The latest run, only if it ran the code now in the editor. */
+  run: RunView | undefined;
+  /** A run exists but the code has changed since. */
+  stale: boolean;
+  running: boolean;
+  disabled: boolean;
+  onRun: () => void;
+};
+
+function summaryText(run: RunView | undefined, stale: boolean, total: number): string {
+  if (!run) return stale ? "The code changed since the last run. Run the examples again." : "";
+  if (run.status === "completed") {
+    const passed = run.results.filter((result) => result.passed).length;
+    return `${passed} of ${total} example${total === 1 ? "" : "s"} passed.`;
+  }
+  return run.message ?? "The examples could not be run.";
+}
+
+/**
+ * Example tests for a runnable coding question. The candidate's code runs in a Web Worker
+ * (src/lib/coding/sandbox.worker.ts), and the result travels with the next autosave so the
+ * evaluator can see it. Outcomes are text ("Passed" / "Failed"), never colour alone.
+ */
+function ExamplePanel({
+  functionName,
+  examples,
+  run,
+  stale,
+  running,
+  disabled,
+  onRun,
+}: ExamplePanelProps) {
+  const results = new Map(run?.results.map((result) => [result.name, result]));
+  const summary = summaryText(run, stale, examples.length);
+
+  return (
+    <section aria-labelledby="examples-heading" className="flex flex-col gap-3">
+      <h3 id="examples-heading" className="text-sm font-semibold">
+        Example tests
+      </h3>
+      <p className="text-muted text-sm">
+        Write JavaScript that defines a function named{" "}
+        <code className="font-mono">{functionName}</code>. &quot;Run examples&quot; calls it with
+        each input below in a sandboxed worker (5 second limit, no network). The results are shared
+        with the AI feedback as evidence; they only cover these examples.
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={onRun}
+          disabled={disabled}
+          className="border-border rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-60"
+        >
+          {running ? "Running…" : "Run examples"}
+        </button>
+        <p role="status" aria-label="Example results" className="text-sm">
+          {summary}
+        </p>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {examples.map((example) => {
+          const result = results.get(example.name);
+          return (
+            <li key={example.name} className="border-border rounded-md border p-3 text-sm">
+              <p className="font-semibold">
+                {example.name}
+                {result ? (
+                  <span className="ml-2 font-mono text-xs">
+                    {result.passed ? "Passed" : "Failed"}
+                  </span>
+                ) : run ? (
+                  <span className="text-muted ml-2 font-mono text-xs">Not run</span>
+                ) : null}
+              </p>
+              <p className="font-mono text-xs break-all">
+                {functionName}({example.args.map((arg) => renderValue(arg)).join(", ")}) should
+                return {renderValue(example.expected)}
+              </p>
+              {result && !result.passed ? (
+                <p className="font-mono text-xs break-all">
+                  {result.error !== undefined
+                    ? result.error
+                    : `Returned ${result.actual ?? "nothing"}`}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

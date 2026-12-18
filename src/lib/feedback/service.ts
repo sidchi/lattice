@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { EMPTY_ANSWER_EVALUATOR_ID } from "./ids";
 import { isUniqueViolation } from "@/lib/db-errors";
+import { readEvidence } from "@/lib/coding/evidence";
 import type { PracticeAnswerView } from "@/lib/practice/service";
 import { refreshReviewCardForAnswer } from "@/lib/review/service";
 
@@ -46,7 +47,12 @@ export const EVALUATION_TIMEOUT_MS = 90_000;
 
 /** What an evaluation needs to know about an answer. */
 export type EvaluableAnswer = Pick<PracticeAnswerView, "id" | "content" | "timeSpentSec"> & {
-  question: Omit<PracticeAnswerView["question"], "slug">;
+  question: Pick<
+    PracticeAnswerView["question"],
+    "title" | "prompt" | "category" | "difficulty" | "timeLimitSec"
+  >;
+  /** Raw stored example-run JSON (`Answer.runEvidence`); read only if it matches `content`. */
+  runEvidence?: string | null;
 };
 
 export type FeedbackView = {
@@ -144,6 +150,8 @@ export async function evaluateAndStore(
       },
     );
   }
+  // Only a run of exactly this code counts; an edit after the run makes the evidence stale.
+  const execution = readEvidence(answer.runEvidence, answer.content) ?? undefined;
   return withSpan(
     "feedback.evaluate",
     {
@@ -151,13 +159,18 @@ export async function evaluateAndStore(
       "lattice.evaluator": evaluator.id,
       "lattice.question.category": answer.question.category,
       "lattice.answer.chars": answer.content.length,
+      "lattice.answer.has_run_evidence": execution !== undefined,
     },
     async (span) => {
       const started = performance.now();
       const { usage, ...evaluation } = await evaluator.evaluate(
         {
           question: answer.question,
-          answer: { content: answer.content, timeSpentSec: answer.timeSpentSec },
+          answer: {
+            content: answer.content,
+            timeSpentSec: answer.timeSpentSec,
+            ...(execution && { execution }),
+          },
           rubric: rubricFor(answer.question.category),
         },
         { signal: AbortSignal.timeout(EVALUATION_TIMEOUT_MS) },

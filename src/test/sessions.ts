@@ -61,6 +61,7 @@ export async function evaluableAnswer(
       id: true,
       content: true,
       timeSpentSec: true,
+      runEvidence: true,
       question: {
         select: { title: true, prompt: true, category: true, difficulty: true, timeLimitSec: true },
       },

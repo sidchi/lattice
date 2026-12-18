@@ -49,7 +49,7 @@ test("practice a question end to end: answer, save, submit, feedback, history", 
   await test.step("write an answer and save it", async () => {
     await page.getByLabel("Your answer").fill(TWO_SUM_ANSWER);
     await page.getByRole("button", { name: "Save now" }).click();
-    await expect(page.getByRole("status")).toHaveText(/^Saved at /);
+    await expect(page.getByRole("status", { name: "Save status" })).toHaveText(/^Saved at /);
   });
 
   await test.step("the saved answer survives a reload", async () => {
@@ -150,7 +150,7 @@ test("a multi-question session keeps each answer when switching questions", asyn
   await expect(page.getByRole("heading", { level: 2 })).not.toHaveText(first ?? "");
   await expect(page.getByLabel("Your answer")).toHaveValue("");
   // Switching questions saves, and the first one is now announced as answered.
-  await expect(page.getByRole("status")).toHaveText(/^Saved at /);
+  await expect(page.getByRole("status", { name: "Save status" })).toHaveText(/^Saved at /);
   await expect(questions.getByRole("button", { name: "Question 1 (answered)" })).toBeVisible();
 
   await page.reload();
@@ -173,4 +173,84 @@ test("a brand-new user sees empty states, not errors", async ({ page, signIn }) 
 
   await page.goto("/dashboard");
   await expect(page.getByRole("region", { name: "Your progress" })).toHaveCount(0);
+});
+
+test("example tests run in the browser sandbox: fail, pass, survive an infinite loop, and reach the review", async ({
+  page,
+  signIn,
+}) => {
+  test.setTimeout(60_000);
+  await signIn("ben");
+  await page.goto("/questions/valid-parentheses");
+  await page.getByRole("button", { name: "Practice this question" }).click();
+  await expect(page).toHaveURL(/\/practice\/[\w-]+$/);
+
+  const editor = page.getByLabel("Your answer");
+  const results = page.getByRole("status", { name: "Example results" });
+  // The button's name changes while it runs, so find it through its panel.
+  const run = page.getByRole("region", { name: "Example tests" }).getByRole("button");
+  await expect(page.getByRole("heading", { name: "Example tests" })).toBeVisible();
+  await expect(page.getByText("isValid", { exact: true }).first()).toBeVisible();
+
+  await test.step("a wrong solution fails some examples, shown as text", async () => {
+    await editor.fill("function isValid(s) { return true; }");
+    await run.click();
+    await expect(results).toHaveText(/^\d of 8 examples passed\.$/);
+    await expect(results).not.toHaveText("8 of 8 examples passed.");
+    await expect(page.getByText("Failed").first()).toBeVisible();
+  });
+
+  await test.step("a compile error is explained", async () => {
+    await editor.fill("function isValid(s) {");
+    await run.click();
+    await expect(results).toContainText("SyntaxError");
+  });
+
+  await test.step("an infinite loop is stopped and the page stays usable", async () => {
+    await editor.fill("function isValid(s) { while (true) {} }");
+    await run.click();
+    await expect(run).toHaveText("Running…");
+    await expect(results).toContainText("Stopped after 5s", { timeout: 15_000 });
+    await expect(run).toBeEnabled();
+  });
+
+  await test.step("a correct solution passes every example", async () => {
+    await editor.fill(
+      [
+        "function isValid(s) {",
+        "  const pairs = { ')': '(', ']': '[', '}': '{' };",
+        "  const stack = [];",
+        "  for (const ch of s) {",
+        "    if (ch in pairs) { if (stack.pop() !== pairs[ch]) return false; }",
+        "    else stack.push(ch);",
+        "  }",
+        "  return stack.length === 0;",
+        "}",
+      ].join("\n"),
+    );
+    await run.click();
+    await expect(results).toHaveText("8 of 8 examples passed.");
+    await expect(page.getByText("Passed", { exact: true })).toHaveCount(8);
+  });
+
+  await test.step("editing the code marks the results out of date", async () => {
+    await editor.press("End");
+    await editor.type("\n// tidy");
+    await expect(results).toContainText("changed since the last run");
+    await editor.fill(await editor.inputValue().then((text) => text.replace("\n// tidy", "")));
+  });
+
+  await test.step("the run is saved with the answer and survives a reload", async () => {
+    await page.getByRole("button", { name: "Save now" }).click();
+    await expect(page.getByRole("status", { name: "Save status" })).toHaveText(/^Saved at /);
+    await page.reload();
+    await expect(results).toHaveText("8 of 8 examples passed.");
+  });
+
+  await test.step("the review shows the example run", async () => {
+    await page.getByRole("button", { name: "Submit", exact: true }).click();
+    await page.getByRole("button", { name: "Yes, submit" }).click();
+    await expect(page.getByRole("heading", { name: "Session submitted" })).toBeVisible();
+    await expect(page.getByText("Example tests: 8 of 8 examples passed")).toBeVisible();
+  });
 });

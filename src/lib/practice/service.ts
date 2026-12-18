@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { PracticeSessionStatus } from "@/generated/prisma/enums";
 import type { Difficulty, QuestionCategory } from "@/generated/prisma/enums";
+import { type ExecutionEvidence, normalizeEvidence, readEvidence } from "@/lib/coding/evidence";
+import { type CodingExample, parseStoredExamples } from "@/lib/coding/examples";
 import { pickDueQuestions } from "@/lib/review/service";
 import { categoryOptions, difficultyOptions } from "@/lib/questions/filters";
 
@@ -53,6 +55,8 @@ export type PracticeAnswerView = {
   position: number;
   content: string;
   timeSpentSec: number;
+  /** The latest run of the question's examples, only while it still matches `content`. */
+  evidence: ExecutionEvidence | null;
   question: {
     slug: string;
     title: string;
@@ -60,6 +64,9 @@ export type PracticeAnswerView = {
     category: QuestionCategory;
     difficulty: Difficulty;
     timeLimitSec: number;
+    /** Set when the question is runnable (roadmap item 16); `examples` is then non-empty. */
+    functionName: string | null;
+    examples: CodingExample[];
   };
 };
 
@@ -92,6 +99,7 @@ const sessionInclude = {
       position: true,
       content: true,
       timeSpentSec: true,
+      runEvidence: true,
       question: {
         select: {
           slug: true,
@@ -100,6 +108,11 @@ const sessionInclude = {
           category: true,
           difficulty: true,
           timeLimitSec: true,
+          functionName: true,
+          examples: {
+            orderBy: { position: "asc" },
+            select: { name: true, args: true, expected: true },
+          },
         },
       },
     },
@@ -116,7 +129,19 @@ function toView(row: SessionRow): PracticeSessionView {
     startedAt: row.startedAt,
     deadline: sessionDeadline(row.startedAt, row.timeLimitSec),
     submittedAt: row.submittedAt,
-    answers: row.answers,
+    answers: row.answers.map(({ runEvidence, question: { examples, ...question }, ...answer }) => {
+      const parsed = parseStoredExamples(examples);
+      return {
+        ...answer,
+        evidence: readEvidence(runEvidence, answer.content),
+        // A question is runnable only if it has both a function to call and examples to call it with.
+        question: {
+          ...question,
+          functionName: parsed.length > 0 ? question.functionName : null,
+          examples: parsed,
+        },
+      };
+    }),
   };
 }
 
@@ -139,30 +164,54 @@ async function finalize(tx: Tx, sessionId: string, submittedAt: Date): Promise<b
 
 /**
  * Writes answer drafts. Content is replaced; time spent only ever grows (a stale tab cannot
- * reduce it) and is capped at the session time box.
+ * reduce it) and is capped at the session time box. A reported example run is stored only
+ * after the server has re-derived it from the question's own examples and checked that it ran
+ * the code being saved (see src/lib/coding/evidence.ts); otherwise it is dropped silently.
  */
 async function writeDrafts(
   tx: Tx,
   session: { id: string; timeLimitSec: number },
   drafts: readonly AnswerDraft[],
+  now: Date,
 ): Promise<Result<void>> {
   if (drafts.length === 0) return ok(undefined);
 
   const existing = await tx.answer.findMany({
     where: { sessionId: session.id, id: { in: drafts.map((draft) => draft.answerId) } },
-    select: { id: true, timeSpentSec: true },
+    select: {
+      id: true,
+      timeSpentSec: true,
+      question: {
+        select: {
+          examples: {
+            orderBy: { position: "asc" },
+            select: { name: true, args: true, expected: true },
+          },
+        },
+      },
+    },
   });
   if (existing.length !== drafts.length) return fail("invalid_answer");
   const spent = new Map(existing.map((answer) => [answer.id, answer.timeSpentSec]));
+  const examples = new Map(
+    existing.map((answer) => [answer.id, parseStoredExamples(answer.question.examples)]),
+  );
 
   for (const draft of drafts) {
     const timeSpentSec = Math.min(
       session.timeLimitSec,
       Math.max(spent.get(draft.answerId) ?? 0, draft.timeSpentSec),
     );
+    const evidence = draft.evidence
+      ? normalizeEvidence(draft.evidence, draft.content, examples.get(draft.answerId) ?? [], now)
+      : null;
     await tx.answer.update({
       where: { id: draft.answerId },
-      data: { content: draft.content, timeSpentSec },
+      data: {
+        content: draft.content,
+        timeSpentSec,
+        ...(evidence && { runEvidence: JSON.stringify(evidence) }),
+      },
     });
   }
   return ok(undefined);
@@ -268,7 +317,7 @@ export async function saveProgress(
       return fail("expired");
     }
 
-    const written = await writeDrafts(tx, session, drafts);
+    const written = await writeDrafts(tx, session, drafts, now);
     if (!written.ok) return fail(written.error);
     return ok({ savedAt: now });
   });
@@ -304,7 +353,7 @@ export async function submitSession(
       return ok({ submittedAt: deadline, draftsAccepted: false });
     }
 
-    const written = await writeDrafts(tx, session, drafts);
+    const written = await writeDrafts(tx, session, drafts, now);
     if (!written.ok) return fail(written.error);
     // Inside the grace period the recorded time is capped at the deadline: the session
     // cannot have been submitted later than it ended.
