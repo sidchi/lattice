@@ -44,6 +44,14 @@ enum PracticeSessionStatus {
   ABANDONED
 }
 
+/// What a signed-in user may do (roadmap item 17). `ADMIN` can author questions under /admin.
+/// Checked against this column on every admin request, never cached in the login cookie, so
+/// revoking the role takes effect immediately.
+enum UserRole {
+  USER
+  ADMIN
+}
+
 /// Lifecycle of a feedback job (roadmap item 13). A retry is `QUEUED` with `attempts > 0` and
 /// a future `runAt`; there is no separate state for it.
 enum FeedbackJobStatus {
@@ -62,6 +70,7 @@ model User {
   /// Set only for demo-mode users: when the account and everything it owns is purged.
   /// `null` for real (Google) users, who are never purged.
   demoExpiresAt DateTime?
+  role          UserRole  @default(USER)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -98,6 +107,10 @@ model Question {
   /// which the in-browser runner calls with each example's arguments. Null when the question
   /// is not runnable.
   functionName String?
+  /// Content version (roadmap item 17), starting at 1. The row always holds the current
+  /// version; earlier ones live in `QuestionRevision`. Bumped only when the content a
+  /// candidate sees or is graded on changes (src/lib/questions/versions.ts).
+  version      Int              @default(1)
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
 
@@ -105,8 +118,34 @@ model Question {
   answers     Answer[]
   reviewCards ReviewCard[]
   examples    CodingExample[]
+  revisions   QuestionRevision[]
 
   @@index([category, difficulty])
+}
+
+/// A superseded version of a question (roadmap item 17): a snapshot of the content as it was
+/// when `version` was current, written in the same transaction that replaces it. There is no
+/// row for the current version (the `Question` row is it), so a question that was never
+/// edited has none and no backfill was needed. `Answer.questionVersion` pins an answer to
+/// the version it was asked, and reads resolve it to the live row or to one of these.
+model QuestionRevision {
+  id           String     @id @default(cuid())
+  questionId   String
+  version      Int
+  title        String
+  prompt       String
+  difficulty   Difficulty
+  timeLimitSec Int
+  functionName String?
+  /// JSON text: the examples as `[{ name, args, expected }]`, with `args` and `expected`
+  /// themselves JSON text, exactly as `CodingExample` stored them.
+  examples     String
+  /// When this version stopped being current.
+  supersededAt DateTime   @default(now())
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, version])
 }
 
 /// One example test of a runnable coding question (roadmap item 16). `args` and `expected`
@@ -164,21 +203,25 @@ model PracticeSession {
 }
 
 model Answer {
-  id           String    @id @default(cuid())
-  sessionId    String
-  questionId   String
+  id              String    @id @default(cuid())
+  sessionId       String
+  questionId      String
   /// Order of the question within its session, starting at 0.
-  position     Int
-  content      String    @default("")
+  position        Int
+  /// The version of the question this answer was asked (roadmap item 17). Edits to the
+  /// question after this do not change the prompt, examples or time box the answer is
+  /// shown and graded against.
+  questionVersion Int       @default(1)
+  content         String    @default("")
   /// Time actually spent on this answer, tracked client-side and saved with progress.
-  timeSpentSec Int       @default(0)
-  submittedAt  DateTime?
+  timeSpentSec    Int       @default(0)
+  submittedAt     DateTime?
   /// JSON text: the latest run of the question's examples against this answer's code, as
   /// reported by the browser runner and normalized by the server (src/lib/coding/evidence.ts).
   /// Carries a fingerprint of the code it ran, so it is ignored once the answer changes.
-  runEvidence  String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  runEvidence     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   session     PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   /// Restrict: a question with answers is history and must not silently disappear.

@@ -233,3 +233,22 @@ describe("feedback budget", () => {
     );
   });
 });
+
+describe("ADMIN_EMAILS", () => {
+  it("accepts a list of addresses separated by commas or spaces", () => {
+    expect(parseServerEnv({ ADMIN_EMAILS: "ada@example.com, bob@example.com" }).ADMIN_EMAILS).toBe(
+      "ada@example.com, bob@example.com",
+    );
+  });
+
+  it("is optional", () => {
+    expect(parseServerEnv({}).ADMIN_EMAILS).toBeUndefined();
+    expect(parseServerEnv({ ADMIN_EMAILS: "" }).ADMIN_EMAILS).toBeUndefined();
+  });
+
+  it("rejects an entry that is not an email address, naming it", () => {
+    expect(() => parseServerEnv({ ADMIN_EMAILS: "ada@example.com, not-an-email" })).toThrow(
+      /ADMIN_EMAILS: "not-an-email" is not an email address/,
+    );
+  });
+});

@@ -153,6 +153,14 @@ Google button.
 Env validation refuses a half-configured setup (only one Google credential, or Google without a
 secret) at startup rather than at the first sign-in.
 
+### Managing questions
+
+Set `ADMIN_EMAILS` (comma-separated) in `.env.local` and sign in with Google: those addresses
+become admins and get **Manage questions** on the dashboard (`/admin/questions`) to create and
+edit questions and to import or export the bank as JSON. Edits are versioned, so answers already
+given keep the question as it was asked ([design notes](docs/question-authoring.md)). To grant or
+revoke the role later: `npm run admin -- grant|revoke you@example.com`.
+
 To deploy, see [Production: Postgres on Vercel](docs/production.md).
 
 ## Scripts
@@ -174,6 +182,7 @@ To deploy, see [Production: Postgres on Vercel](docs/production.md).
 | `npm run db:migrate`       | Create a migration after editing the Prisma schema                                        |
 | `npm run db:deploy`        | Apply committed migrations                                                                |
 | `npm run db:seed`          | Upsert the question bank                                                                  |
+| `npm run admin`            | Grant or revoke the admin role: `-- grant                                                 | revoke <email>` |
 | `npm run db:reset`         | Drop, re-migrate and re-seed the dev database                                             |
 | `npm run db:studio`        | Browse data in Prisma Studio                                                              |
 | `npm run db:sync-postgres` | Regenerate `prisma/postgres/schema.prisma`                                                |
@@ -200,6 +209,7 @@ discussing: what was chosen, what it costs, and what would change at larger scal
 | [Testing](docs/testing.md)                           | E2E without completing Google OAuth, accessibility, the screenshot tour     |
 | [Observability](docs/observability.md)               | JSON logs with request IDs, OpenTelemetry spans, latency and tokens stored  |
 | [Coding runner](docs/coding-runner.md)               | A Web Worker runner with a time limit, example tests, evidence for feedback |
+| [Question authoring](docs/question-authoring.md)     | Admin role, versioned questions that old answers keep, JSON import/export   |
 | [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                           |
 
 ## Project layout

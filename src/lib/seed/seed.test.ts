@@ -6,7 +6,8 @@ import { createTestDatabase, type TestDatabase } from "@/test/db";
 import { companies, questions } from "./questions";
 import type { QuestionSeed } from "./schema";
 import { SeedDataError } from "./schema";
-import { seedQuestionBank } from "./seed";
+import { seedQuestionBank, writeQuestionBank } from "./seed";
+import { VersionConflictError } from "@/lib/questions/versions";
 
 let db: TestDatabase;
 
@@ -26,6 +27,7 @@ describe("seedQuestionBank", () => {
       companies: companies.length,
       questionsCreated: questions.length,
       questionsUpdated: 0,
+      questionsUnchanged: 0,
     });
     expect(await db.prisma.company.count()).toBe(companies.length);
     expect(await db.prisma.question.count()).toBe(questions.length);
@@ -39,7 +41,8 @@ describe("seedQuestionBank", () => {
     const summary = await seedQuestionBank(db.prisma);
 
     expect(summary.questionsCreated).toBe(0);
-    expect(summary.questionsUpdated).toBe(questions.length);
+    expect(summary.questionsUpdated).toBe(0);
+    expect(summary.questionsUnchanged).toBe(questions.length);
     expect(await db.prisma.question.count()).toBe(questions.length);
     expect(await db.prisma.company.count()).toBe(companies.length);
   });
@@ -196,5 +199,72 @@ describe("runnable coding questions", () => {
     await seedQuestionBank(db.prisma, data(runnable));
     await db.prisma.question.delete({ where: { slug: "add-two" } });
     expect(await db.prisma.codingExample.count()).toBe(0);
+  });
+});
+
+describe("writeQuestionBank concurrency", () => {
+  const base: QuestionSeed = {
+    slug: "race-me",
+    title: "Race me",
+    prompt: "A question two writers try to change at the same moment.",
+    category: "BEHAVIORAL",
+    difficulty: "EASY",
+    companies: [],
+  };
+  const edited = {
+    ...base,
+    prompt: "A question two writers try to change at the same moment (edited).",
+  };
+
+  it("refuses a write based on a version that is no longer current", async () => {
+    await seedQuestionBank(db.prisma, { companies: [], questions: [base] });
+    await seedQuestionBank(db.prisma, { companies: [], questions: [edited] }); // now version 2
+
+    await expect(
+      db.prisma.$transaction((tx) =>
+        writeQuestionBank(
+          tx,
+          { companies: [], questions: [{ ...base, title: "Stale" }] },
+          { expectedVersions: new Map([["race-me", 1]]) },
+        ),
+      ),
+    ).rejects.toThrow(VersionConflictError);
+    expect((await db.prisma.question.findUniqueOrThrow({ where: { slug: "race-me" } })).title).toBe(
+      "Race me",
+    );
+  });
+
+  it("changes nothing when another writer commits between the read and the update", async () => {
+    // Postgres runs READ COMMITTED: a transaction can read version 1, and by the time it
+    // updates, another has committed version 2. The update is compare-and-set on the version it
+    // read, so it must match no row, write no revision, and fail. Simulated by making the
+    // update report that it matched nothing, which is what the database returns in that case.
+    await seedQuestionBank(db.prisma, { companies: [], questions: [base] });
+
+    await expect(
+      db.prisma.$transaction((tx) => {
+        const lostRace = new Proxy(tx, {
+          get(target, property, receiver) {
+            if (property !== "question") return Reflect.get(target, property, receiver);
+            return new Proxy(target.question, {
+              get(question, method) {
+                return method === "updateMany"
+                  ? async () => ({ count: 0 })
+                  : Reflect.get(question, method).bind(question);
+              },
+            });
+          },
+        });
+        return writeQuestionBank(lostRace, { companies: [], questions: [edited] });
+      }),
+    ).rejects.toThrow(VersionConflictError);
+
+    expect(await db.prisma.questionRevision.count()).toBe(0);
+    expect(
+      await db.prisma.question.findUniqueOrThrow({ where: { slug: "race-me" } }),
+    ).toMatchObject({
+      version: 1,
+      prompt: base.prompt,
+    });
   });
 });

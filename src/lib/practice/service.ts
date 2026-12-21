@@ -5,6 +5,7 @@ import { type ExecutionEvidence, normalizeEvidence, readEvidence } from "@/lib/c
 import { type CodingExample, parseStoredExamples } from "@/lib/coding/examples";
 import { pickDueQuestions } from "@/lib/review/service";
 import { categoryOptions, difficultyOptions } from "@/lib/questions/filters";
+import { contentSelect, pinQuestions } from "@/lib/questions/versions";
 
 import type { AnswerDraft, StartSessionInput } from "./schemas";
 import { type RandomSource, sampleQuestions, sessionTimeLimit } from "./selection";
@@ -55,10 +56,14 @@ export type PracticeAnswerView = {
   position: number;
   content: string;
   timeSpentSec: number;
+  /** The version of the question this answer was asked; `question` below is that version. */
+  questionVersion: number;
   /** The latest run of the question's examples, only while it still matches `content`. */
   evidence: ExecutionEvidence | null;
   question: {
     slug: string;
+    /** The version shown: the answer's own (`questionVersion`), not necessarily the latest. */
+    version: number;
     title: string;
     prompt: string;
     category: QuestionCategory;
@@ -100,9 +105,12 @@ const sessionInclude = {
       content: true,
       timeSpentSec: true,
       runEvidence: true,
+      questionId: true,
+      questionVersion: true,
       question: {
         select: {
           slug: true,
+          version: true,
           title: true,
           prompt: true,
           category: true,
@@ -129,11 +137,16 @@ function toView(row: SessionRow): PracticeSessionView {
     startedAt: row.startedAt,
     deadline: sessionDeadline(row.startedAt, row.timeLimitSec),
     submittedAt: row.submittedAt,
-    answers: row.answers.map(({ runEvidence, question: { examples, ...question }, ...answer }) => {
+    answers: row.answers.map((answer) => {
+      const { examples, ...question } = answer.question;
       const parsed = parseStoredExamples(examples);
       return {
-        ...answer,
-        evidence: readEvidence(runEvidence, answer.content),
+        id: answer.id,
+        position: answer.position,
+        content: answer.content,
+        timeSpentSec: answer.timeSpentSec,
+        questionVersion: answer.questionVersion,
+        evidence: readEvidence(answer.runEvidence, answer.content),
         // A question is runnable only if it has both a function to call and examples to call it with.
         question: {
           ...question,
@@ -181,20 +194,19 @@ async function writeDrafts(
     select: {
       id: true,
       timeSpentSec: true,
-      question: {
-        select: {
-          examples: {
-            orderBy: { position: "asc" },
-            select: { name: true, args: true, expected: true },
-          },
-        },
-      },
+      questionId: true,
+      questionVersion: true,
+      question: { select: { version: true, ...contentSelect } },
     },
   });
   if (existing.length !== drafts.length) return fail("invalid_answer");
   const spent = new Map(existing.map((answer) => [answer.id, answer.timeSpentSec]));
+  // Run evidence is checked against the examples of the version the answer was asked.
   const examples = new Map(
-    existing.map((answer) => [answer.id, parseStoredExamples(answer.question.examples)]),
+    (await pinQuestions(tx, existing)).map((answer) => [
+      answer.id,
+      parseStoredExamples(answer.question.examples),
+    ]),
   );
 
   for (const draft of drafts) {
@@ -217,11 +229,13 @@ async function writeDrafts(
   return ok(undefined);
 }
 
+/** The caller's session with every answer's question at the version the answer was asked. */
 async function findOwned(prisma: PrismaClient | Tx, userId: string, sessionId: string) {
-  return prisma.practiceSession.findFirst({
+  const row = await prisma.practiceSession.findFirst({
     where: { id: sessionId, userId },
     include: sessionInclude,
   });
+  return row && { ...row, answers: await pinQuestions(prisma, row.answers) };
 }
 
 /**
@@ -259,13 +273,28 @@ export async function startSession(
 
   if (picked.length === 0) return fail("no_questions");
 
+  // Pin each answer to the version current now. If an admin edits a question between this
+  // read and the insert, the answer still points at a version that exists and resolves.
+  const versions = new Map(
+    (
+      await prisma.question.findMany({
+        where: { id: { in: picked.map((question) => question.id) } },
+        select: { id: true, version: true },
+      })
+    ).map((row) => [row.id, row.version]),
+  );
+
   const session = await prisma.practiceSession.create({
     data: {
       userId,
       timeLimitSec: sessionTimeLimit(picked),
       startedAt: now,
       answers: {
-        create: picked.map((question, position) => ({ questionId: question.id, position })),
+        create: picked.map((question, position) => ({
+          questionId: question.id,
+          questionVersion: versions.get(question.id) ?? 1,
+          position,
+        })),
       },
     },
     select: { id: true },

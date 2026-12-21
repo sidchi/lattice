@@ -19,6 +19,8 @@ npm run e2e                       # fresh e2e/.state/e2e.db, app on :3100, then 
                         · forged cookie rejected · open-redirect guard · sign out
  practice.spec.ts       question → answer → save → reload → submit → feedback → history/dashboard
                         · another user gets 404 · multi-question autosave · empty states
+ admin.spec.ts          non-admins get 404 · create and edit a question · an earlier session keeps its
+                        wording · JSON export and import preview · axe on the admin pages
  accessibility.spec.ts  axe (WCAG 2.1 A/AA + 2.2 AA) on every page, light and dark
                         · skip link · visible focus · keyboard-only practice session
 ```

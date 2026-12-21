@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { FeedbackJobStatus } from "@/generated/prisma/enums";
 
+import { contentSelect, pinQuestions } from "@/lib/questions/versions";
 import { logger } from "@/lib/observability/logger";
 import { withSpan } from "@/lib/observability/tracing";
 
@@ -198,20 +199,23 @@ async function runJob(
   job: ClaimedJob,
   { evaluatorFor, workerId, clock, random }: JobContext,
 ): Promise<JobOutcome> {
-  const answer = await prisma.answer.findUnique({
+  const found = await prisma.answer.findUnique({
     where: { id: job.answerId },
     select: {
       id: true,
       content: true,
       timeSpentSec: true,
       runEvidence: true,
-      question: {
-        select: { title: true, prompt: true, category: true, difficulty: true, timeLimitSec: true },
-      },
+      questionId: true,
+      questionVersion: true,
+      question: { select: { version: true, category: true, ...contentSelect } },
       session: { select: { user: { select: { demoExpiresAt: true } } } },
     },
   });
   // The answer (and, by cascade, this job) was deleted meanwhile, e.g. a demo account purge.
+  if (!found) return "lost";
+  // Grade against the prompt the candidate was asked, not the question as edited since.
+  const [answer] = await pinQuestions(prisma, [found]);
   if (!answer) return "lost";
 
   try {

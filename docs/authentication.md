@@ -29,3 +29,6 @@
 - **Testable seams.** The callbacks depend on a `UserStore` interface. Unit tests drive them with
   a mocked Google profile and an in-memory store. The Prisma store is tested against a real
   SQLite database, and the middleware against real encrypted cookies.
+- **Admin role.** `/admin` is a protected prefix (sign-in redirect in middleware), and the role
+  itself is checked against the database on every admin request, never read from the cookie, so
+  revoking it applies immediately. See [Question authoring](question-authoring.md#admin-role).

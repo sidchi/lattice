@@ -6,6 +6,8 @@ import { DemoBanner } from "@/components/auth/demo-banner";
 import { SignOutButton } from "@/components/auth/auth-buttons";
 import { ReviewQueue } from "@/components/review/review-queue";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
+import { ADMIN_QUESTIONS_PATH } from "@/lib/admin/paths";
+import { isAdminUser } from "@/lib/admin/roles";
 import { getPrisma } from "@/lib/db";
 import { MAX_SCORE } from "@/lib/feedback/rubric";
 import { HISTORY_PATH } from "@/lib/history/paths";
@@ -20,9 +22,10 @@ export default async function DashboardPage() {
   const displayName = user.name ?? user.email;
   const prisma = getPrisma();
   const now = new Date();
-  const [progress, review] = await Promise.all([
+  const [progress, review, admin] = await Promise.all([
     getProgressSummary(prisma, user.id),
     getReviewSummary(prisma, user.id, { now }),
+    isAdminUser(prisma, user.id),
   ]);
   const focus = progress.weakAreas[0];
 
@@ -55,6 +58,14 @@ export default async function DashboardPage() {
         >
           Browse the question bank
         </Link>
+        {admin ? (
+          <Link
+            href={ADMIN_QUESTIONS_PATH}
+            className="border-border rounded-md border px-4 py-2 text-sm font-medium"
+          >
+            Manage questions
+          </Link>
+        ) : null}
       </div>
       <ReviewQueue summary={review} now={now} />
       {progress.sessionsCompleted > 0 ? (
