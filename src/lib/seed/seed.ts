@@ -2,10 +2,11 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 
 import { serializeExample } from "@/lib/coding/examples";
 import {
-  archiveCurrentVersion,
+  archiveVersion,
   contentEquals,
   contentFromRow,
   contentSelect,
+  VersionConflictError,
   type VersionedContent,
 } from "@/lib/questions/versions";
 
@@ -61,10 +62,15 @@ export function seedContent(question: SeedData["questions"][number]): VersionedC
  * src/lib/questions/versions.ts); one that is identical is left untouched, so re-running the
  * seed never creates versions or touches `updatedAt`. Company tags are metadata and are
  * always synced to the data.
+ *
+ * `expectedVersions` makes a write conditional on the versions the caller loaded (the admin
+ * editor), and the update itself is compare-and-set on the version it read, so two writers
+ * that race can never both succeed; the loser gets {@link VersionConflictError}.
  */
 export async function writeQuestionBank(
   tx: Prisma.TransactionClient,
   valid: SeedData,
+  { expectedVersions }: { expectedVersions?: ReadonlyMap<string, number> } = {},
 ): Promise<{ outcomes: Map<string, QuestionOutcome> }> {
   const companyIds = new Map<string, string>();
   for (const company of valid.companies) {
@@ -81,7 +87,7 @@ export async function writeQuestionBank(
     (
       await tx.question.findMany({
         where: { slug: { in: valid.questions.map((q) => q.slug) } },
-        select: { id: true, slug: true, category: true, ...contentSelect },
+        select: { id: true, slug: true, category: true, version: true, ...contentSelect },
       })
     ).map((row) => [row.slug, row]),
   );
@@ -110,14 +116,22 @@ export async function writeQuestionBank(
       if (current.category !== question.category) {
         throw new CategoryChangeError(question.slug, current.category, question.category);
       }
+      const expected = expectedVersions?.get(question.slug);
+      if (expected !== undefined && expected !== current.version) {
+        throw new VersionConflictError(question.slug);
+      }
       if (contentEquals(contentFromRow(current), content)) {
         outcomes.set(question.slug, "unchanged");
       } else {
-        await archiveCurrentVersion(tx, id);
-        await tx.question.update({
-          where: { id },
+        // Compare-and-set on the version this decision was made on. Under READ COMMITTED a
+        // concurrent edit can commit between the read above and this write; matching on the
+        // version makes the loser change nothing instead of overwriting (and re-archiving).
+        const { count } = await tx.question.updateMany({
+          where: { id, version: current.version },
           data: { ...columnsOf(content), version: { increment: 1 } },
         });
+        if (count === 0) throw new VersionConflictError(question.slug);
+        await archiveVersion(tx, id, current.version, current);
         await replaceExamples(tx, id, content);
         outcomes.set(question.slug, "updated");
       }

@@ -96,25 +96,38 @@ export function contentFromRow(row: QuestionContentRow): VersionedContent {
 }
 
 /**
- * Snapshots question `questionId`'s current content as a revision of its current version.
- * Call it inside the transaction that then changes the question; a second archive of the
- * same version fails on the unique key, which is how two racing edits find out one lost.
+ * Thrown when a write finds the question is no longer at the version it was based on: someone
+ * else changed it first. The transaction that threw it has written nothing that survives.
  */
-export async function archiveCurrentVersion(tx: Db, questionId: string): Promise<void> {
-  const row = await tx.question.findUniqueOrThrow({
-    where: { id: questionId },
-    select: { ...contentSelect, version: true },
-  });
+export class VersionConflictError extends Error {
+  constructor(readonly slug: string) {
+    super(`question "${slug}" was changed by someone else; reload it and try again`);
+    this.name = "VersionConflictError";
+  }
+}
+
+/**
+ * Snapshots a question's content as a revision of `version`, the version the content was read
+ * at. Takes the row the caller already read rather than reading again: under `READ COMMITTED`
+ * (Postgres) a second read inside the transaction can see a newer version than the one the
+ * decision to edit was made on, and would archive the wrong one.
+ */
+export async function archiveVersion(
+  tx: Db,
+  questionId: string,
+  version: number,
+  content: QuestionContentRow,
+): Promise<void> {
   await tx.questionRevision.create({
     data: {
       questionId,
-      version: row.version,
-      title: row.title,
-      prompt: row.prompt,
-      difficulty: row.difficulty,
-      timeLimitSec: row.timeLimitSec,
-      functionName: row.functionName,
-      examples: JSON.stringify(row.examples),
+      version,
+      title: content.title,
+      prompt: content.prompt,
+      difficulty: content.difficulty,
+      timeLimitSec: content.timeLimitSec,
+      functionName: content.functionName,
+      examples: JSON.stringify(content.examples),
     },
   });
 }

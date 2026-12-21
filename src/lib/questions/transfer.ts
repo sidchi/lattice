@@ -11,6 +11,8 @@ import {
 } from "@/lib/seed/schema";
 import { CategoryChangeError, writeQuestionBank, type QuestionOutcome } from "@/lib/seed/seed";
 
+import { VersionConflictError } from "./versions";
+
 /**
  * JSON export and import of the question bank (roadmap item 17).
  *
@@ -241,6 +243,7 @@ export async function importQuestionBank(
   } catch (error) {
     if (error instanceof PreviewRollback) return { ok: true, report: error.report };
     if (error instanceof CategoryChangeError) return { ok: false, issues: [error.message] };
+    if (error instanceof VersionConflictError) return { ok: false, issues: [error.message] };
     throw error;
   }
 }

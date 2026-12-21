@@ -7,6 +7,8 @@ import {
 } from "@/lib/seed/schema";
 import { CategoryChangeError, writeQuestionBank, type QuestionOutcome } from "@/lib/seed/seed";
 
+import { VersionConflictError } from "./versions";
+
 /**
  * Question authoring (roadmap item 17): create and edit single questions for admins.
  *
@@ -78,12 +80,21 @@ async function save(
   prisma: PrismaClient,
   question: QuestionSeed,
   companies: CompanySeed[],
-  guard: (tx: Prisma.TransactionClient) => Promise<void>,
+  {
+    guard,
+    expectedVersion,
+  }: { guard: (tx: Prisma.TransactionClient) => Promise<void>; expectedVersion?: number },
 ): Promise<AuthoringResult<{ value: SavedQuestion }>> {
   try {
     const saved = await prisma.$transaction(async (tx) => {
       await guard(tx);
-      const { outcomes } = await writeQuestionBank(tx, { companies, questions: [question] });
+      const { outcomes } = await writeQuestionBank(
+        tx,
+        { companies, questions: [question] },
+        expectedVersion === undefined
+          ? {}
+          : { expectedVersions: new Map([[question.slug, expectedVersion]]) },
+      );
       const row = await tx.question.findUniqueOrThrow({
         where: { slug: question.slug },
         select: { version: true },
@@ -100,14 +111,17 @@ async function save(
         issues: ["category: cannot be changed after a question is created; create a new question"],
       };
     }
-    // Two edits of the same version racing: both try to archive it and the unique key
-    // (questionId, version) lets only one win. The loser is simply out of date.
-    if (isUniqueViolation(error)) {
+    // Two creates of one slug racing (the unique slug key), or an edit that lost a race to
+    // another edit of the same version (the compare-and-set in writeQuestionBank, or, as a
+    // second line of defence, the unique key on a revision's (questionId, version)).
+    if (error instanceof VersionConflictError || isUniqueViolation(error)) {
       const row = await prisma.question.findUnique({
         where: { slug: question.slug },
         select: { version: true },
       });
-      if (row) return { ok: false, error: "conflict", currentVersion: row.version };
+      if (row && expectedVersion !== undefined) {
+        return { ok: false, error: "conflict", currentVersion: row.version };
+      }
       return { ok: false, error: "slug_taken" };
     }
     throw error;
@@ -123,10 +137,12 @@ export async function createQuestion(
   if (!checked.ok) return { ok: false, error: "invalid", issues: checked.issues };
   const { question, companies } = checked;
 
-  return save(prisma, question, companies, async (tx) => {
-    // writeQuestionBank would update an existing row; creating must not.
-    const taken = await tx.question.findUnique({ where: { slug: question.slug } });
-    if (taken) throw new Abort({ error: "slug_taken" });
+  return save(prisma, question, companies, {
+    guard: async (tx) => {
+      // writeQuestionBank would update an existing row; creating must not.
+      const taken = await tx.question.findUnique({ where: { slug: question.slug } });
+      if (taken) throw new Abort({ error: "slug_taken" });
+    },
   });
 }
 
@@ -148,11 +164,13 @@ export async function updateQuestion(
     return { ok: false, error: "invalid", issues: ["slug: cannot be changed after creation"] };
   }
 
-  return save(prisma, question, companies, async (tx) => {
-    const current = await tx.question.findUnique({ where: { slug }, select: { version: true } });
-    if (!current) throw new Abort({ error: "not_found" });
-    if (current.version !== expectedVersion) {
-      throw new Abort({ error: "conflict", currentVersion: current.version });
-    }
+  return save(prisma, question, companies, {
+    expectedVersion,
+    guard: async (tx) => {
+      // The authoritative version check is inside writeQuestionBank, on the row it updates;
+      // this only tells "no such question" apart from "someone else changed it".
+      const current = await tx.question.findUnique({ where: { slug }, select: { id: true } });
+      if (!current) throw new Abort({ error: "not_found" });
+    },
   });
 }

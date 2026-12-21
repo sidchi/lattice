@@ -65,11 +65,18 @@ otherwise.
 
 The editor posts the version it loaded. A save over a newer version is refused with a message
 that links back to the latest, instead of silently discarding the other admin's change
-(last-write-wins on a long prompt is the failure people notice). Inside the transaction the check
-is a read of `Question.version`; for two requests that pass that check at once (Postgres, `READ
-COMMITTED`), both try to archive the same version and the unique key
-`(questionId, version)` lets exactly one through. The loser surfaces as the same "someone saved
-first" conflict. SQLite serializes writers, so it sees the plain version check.
+(last-write-wins on a long prompt is the failure people notice).
+
+The check has to live where the write is. A version read at the top of the transaction is not
+enough on Postgres (`READ COMMITTED`): the second of two racing edits can read the first one's
+committed result a moment later and happily "edit" version 2 as if it had meant to, so both
+succeed and one silently wins. (CI caught exactly this in the first version of this PR.) So
+`writeQuestionBank` compares the expected version against the row it is about to change, and the
+update itself is **compare-and-set** on that version (`UPDATE ... WHERE id = ? AND version = ?`):
+if another writer committed in between, it matches no row, writes no revision, and the loser gets
+a conflict. The unique key `(questionId, version)` on revisions is a second line of defence. The
+archive is built from the row the decision was made on, never from a fresh read. The same code
+protects the seed and the import, which pass no expected version but still cannot double-bump.
 
 ## Admin role
 

@@ -238,9 +238,9 @@ describe("updateQuestion", () => {
     expect(await db.prisma.questionRevision.count()).toBe(1);
   });
 
-  it("treats a lost archive race as a conflict: another edit already archived this version", async () => {
-    // What Postgres shows when two edits pass the version check together: the winner's
-    // revision of version 1 exists by the time the loser tries to write its own.
+  it("treats a revision-key collision as a conflict, the second line of defence", async () => {
+    // The compare-and-set on the version normally stops a losing edit first; if it ever got
+    // as far as archiving a version that is already archived, the unique key refuses it.
     const row = await db.prisma.question.findUniqueOrThrow({ where: { slug: draft.slug } });
     await db.prisma.questionRevision.create({
       data: {
