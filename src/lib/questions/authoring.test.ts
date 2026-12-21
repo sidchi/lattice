@@ -238,6 +238,29 @@ describe("updateQuestion", () => {
     expect(await db.prisma.questionRevision.count()).toBe(1);
   });
 
+  it("treats a lost archive race as a conflict: another edit already archived this version", async () => {
+    // What Postgres shows when two edits pass the version check together: the winner's
+    // revision of version 1 exists by the time the loser tries to write its own.
+    const row = await db.prisma.question.findUniqueOrThrow({ where: { slug: draft.slug } });
+    await db.prisma.questionRevision.create({
+      data: {
+        questionId: row.id,
+        version: 1,
+        title: row.title,
+        prompt: row.prompt,
+        difficulty: row.difficulty,
+        timeLimitSec: row.timeLimitSec,
+        examples: "[]",
+      },
+    });
+
+    const result = await updateQuestion(db.prisma, draft.slug, 1, { ...draft, title: "Loser" });
+
+    expect(result).toEqual({ ok: false, error: "conflict", currentVersion: 1 });
+    const after = await db.prisma.question.findUniqueOrThrow({ where: { slug: draft.slug } });
+    expect(after).toMatchObject({ title: draft.title, version: 1 });
+  });
+
   it("reports an unknown question", async () => {
     const result = await updateQuestion(db.prisma, "ghost", 1, { ...draft, slug: "ghost" });
     expect(result).toEqual({ ok: false, error: "not_found" });

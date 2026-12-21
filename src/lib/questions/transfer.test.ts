@@ -264,7 +264,7 @@ describe("import", () => {
     const big = await importQuestionBank(db.prisma, " ".repeat(MAX_IMPORT_BYTES + 1), {
       apply: false,
     });
-    expect(big).toMatchObject({ ok: false, issues: [expect.stringMatching(/larger than 2 MB/)] });
+    expect(big).toMatchObject({ ok: false, issues: [expect.stringMatching(/larger than 1 MB/)] });
 
     const many = await importQuestionBank(
       db.prisma,

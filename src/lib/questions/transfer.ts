@@ -27,8 +27,12 @@ import { CategoryChangeError, writeQuestionBank, type QuestionOutcome } from "@/
 export const EXPORT_FORMAT = "lattice-question-bank";
 export const EXPORT_VERSION = 1;
 
-/** Largest import accepted, in bytes. The seed bank is under 100 KB. */
-export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+/**
+ * Largest import accepted, in bytes. The seed bank is under 100 KB. The preview step posts the
+ * file back with the apply request, so this must fit twice under the server-action body limit
+ * (`serverActions.bodySizeLimit` in next.config.ts).
+ */
+export const MAX_IMPORT_BYTES = 1024 * 1024;
 export const MAX_IMPORT_QUESTIONS = 500;
 
 export type QuestionBankDocument = {

@@ -1,5 +1,5 @@
 import { getServerSession } from "next-auth";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }));
@@ -7,6 +7,13 @@ vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+}));
+vi.mock(import("@/lib/admin/roles"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  isAdminUser: vi.fn(),
 }));
 vi.mock("next/server", () => ({ connection: vi.fn(async () => undefined) }));
 // Keep Prisma out of these tests: the store is never called without a real sign-in.
@@ -96,6 +103,45 @@ describe("src/auth", () => {
     expect(await auth.getCurrentUser()).toMatchObject({
       id: "demo_1",
       demoExpiresAt: new Date(expiresAt),
+    });
+  });
+
+  describe("requireAdmin", () => {
+    const signedIn = () =>
+      vi.mocked(getServerSession).mockResolvedValue({
+        expires: "2099-01-01T00:00:00.000Z",
+        user: { id: "user_1", email: "ada@example.com" },
+      });
+
+    it("returns the user when they hold the admin role", async () => {
+      const auth = await loadAuth();
+      const { isAdminUser } = await import("@/lib/admin/roles");
+      vi.mocked(isAdminUser).mockResolvedValue(true);
+      signedIn();
+
+      await expect(auth.requireAdmin("/admin/questions")).resolves.toMatchObject({ id: "user_1" });
+      expect(isAdminUser).toHaveBeenCalledWith(expect.anything(), "user_1");
+    });
+
+    it("answers 404 to a signed-in user who is not an admin", async () => {
+      const auth = await loadAuth();
+      const { isAdminUser } = await import("@/lib/admin/roles");
+      vi.mocked(isAdminUser).mockResolvedValue(false);
+      signedIn();
+
+      await expect(auth.requireAdmin("/admin/questions")).rejects.toThrow("NEXT_NOT_FOUND");
+      expect(notFound).toHaveBeenCalled();
+    });
+
+    it("sends a signed-out visitor to sign-in before checking any role", async () => {
+      const auth = await loadAuth();
+      const { isAdminUser } = await import("@/lib/admin/roles");
+      vi.mocked(getServerSession).mockResolvedValue(null);
+
+      await expect(auth.requireAdmin("/admin/questions")).rejects.toThrow(
+        "NEXT_REDIRECT:/signin?callbackUrl=%2Fadmin%2Fquestions",
+      );
+      expect(isAdminUser).not.toHaveBeenCalled();
     });
   });
 });

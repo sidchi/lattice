@@ -16,6 +16,9 @@ export const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The admin question import posts a JSON file of up to 1 MB, and its apply step posts it
+  // again (src/lib/questions/transfer.ts); the 1 MB default would reject the second.
+  experimental: { serverActions: { bodySizeLimit: "3mb" } },
   async headers() {
     return [{ source: "/:path*", headers: [...securityHeaders] }];
   },

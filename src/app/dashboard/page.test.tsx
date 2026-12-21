@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { requireUser } from "@/auth";
+import { isAdminUser } from "@/lib/admin/roles";
 import { getProgressSummary, type ProgressSummary } from "@/lib/history/service";
 import { getReviewSummary } from "@/lib/review/service";
 
@@ -10,6 +11,7 @@ import DashboardPage from "./page";
 vi.mock("@/auth", () => ({ requireUser: vi.fn() }));
 vi.mock("next-auth/react", () => ({ signIn: vi.fn(), signOut: vi.fn() }));
 vi.mock("@/lib/db", () => ({ getPrisma: vi.fn(() => ({})) }));
+vi.mock("@/lib/admin/roles", () => ({ isAdminUser: vi.fn() }));
 vi.mock("@/lib/history/service", () => ({ getProgressSummary: vi.fn() }));
 vi.mock("@/lib/review/service", () => ({ getReviewSummary: vi.fn() }));
 vi.mock("@/app/practice/actions", () => ({ startPracticeAction: vi.fn() }));
@@ -27,6 +29,7 @@ const emptyProgress: ProgressSummary = {
 };
 
 beforeEach(() => {
+  vi.mocked(isAdminUser).mockResolvedValue(false);
   vi.mocked(getProgressSummary).mockResolvedValue(emptyProgress);
   vi.mocked(getReviewSummary).mockResolvedValue({
     tracked: 0,
@@ -164,5 +167,37 @@ describe("DashboardPage", () => {
   it("propagates the sign-in redirect", async () => {
     vi.mocked(requireUser).mockRejectedValue(new Error("NEXT_REDIRECT:/signin"));
     await expect(DashboardPage()).rejects.toThrow("NEXT_REDIRECT:/signin");
+  });
+
+  describe("manage questions link", () => {
+    const signIn = () =>
+      vi.mocked(requireUser).mockResolvedValue({
+        id: "user_1",
+        email: "ada@example.com",
+        name: "Ada",
+        image: null,
+        demoExpiresAt: null,
+      });
+
+    it("is shown to admins", async () => {
+      signIn();
+      vi.mocked(isAdminUser).mockResolvedValue(true);
+
+      render(await DashboardPage());
+
+      expect(screen.getByRole("link", { name: "Manage questions" })).toHaveAttribute(
+        "href",
+        "/admin/questions",
+      );
+      expect(isAdminUser).toHaveBeenCalledWith(expect.anything(), "user_1");
+    });
+
+    it("is not shown to anyone else", async () => {
+      signIn();
+
+      render(await DashboardPage());
+
+      expect(screen.queryByRole("link", { name: "Manage questions" })).not.toBeInTheDocument();
+    });
   });
 });
