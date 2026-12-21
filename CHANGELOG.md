@@ -9,6 +9,17 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Question authoring**: an admin role and `/admin/questions` to create and edit questions,
+  with the same validation as the seed. Questions are versioned: an edit that changes what a
+  candidate sees or is graded on archives the old version, and every answer is pinned to the
+  version it was asked, so sessions, example-run evidence and feedback grading keep the original
+  prompt. Concurrent edits are detected rather than overwritten. The whole bank exports to JSON
+  and imports with a preview that is the real writer rolled back. Admins come from
+  `ADMIN_EMAILS` (bootstrap) and `npm run admin -- grant|revoke <email>`; the role is read from
+  the database on every request. New `UserRole`, `User.role`, `Question.version`,
+  `Answer.questionVersion` and `QuestionRevision` (a migration for each database, no backfill)
+  ([design notes](docs/question-authoring.md)).
+
 - **Runnable coding answers**: ten coding questions now carry example tests. "Run examples"
   calls the candidate's JavaScript function in a throwaway Web Worker (5 second limit, so an
   infinite loop is stopped and the example that hung is named), shows pass/fail per example, and

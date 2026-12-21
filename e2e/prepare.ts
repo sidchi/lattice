@@ -10,6 +10,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
 import Database from "better-sqlite3";
 
+import { setUserRole } from "../src/lib/admin/roles";
 import { createPrismaUserStore } from "../src/lib/auth/prisma-user-store";
 import { createPrismaClient } from "../src/lib/db";
 import { seedQuestionBank } from "../src/lib/seed/seed";
@@ -47,6 +48,7 @@ async function main(): Promise<void> {
       const user = await users.upsertFromIdentity({ ...persona, image: null });
       provisioned[key] = { id: user.id, email: user.email, name: persona.name };
     }
+    await setUserRole(prisma, personas.root.email, "ADMIN");
     writeFileSync(E2E_PERSONAS_FILE, `${JSON.stringify(provisioned, null, 2)}\n`);
 
     process.stdout.write(
