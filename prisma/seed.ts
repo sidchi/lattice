@@ -11,7 +11,7 @@ async function main(): Promise<void> {
   try {
     const summary = await seedQuestionBank(prisma);
     process.stdout.write(
-      `Seeded ${summary.companies} companies; questions: ${summary.questionsCreated} created, ${summary.questionsUpdated} updated.\n`,
+      `Seeded ${summary.companies} companies; questions: ${summary.questionsCreated} created, ${summary.questionsUpdated} updated, ${summary.questionsUnchanged} unchanged.\n`,
     );
   } finally {
     await prisma.$disconnect();

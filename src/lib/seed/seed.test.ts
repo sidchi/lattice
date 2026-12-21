@@ -26,6 +26,7 @@ describe("seedQuestionBank", () => {
       companies: companies.length,
       questionsCreated: questions.length,
       questionsUpdated: 0,
+      questionsUnchanged: 0,
     });
     expect(await db.prisma.company.count()).toBe(companies.length);
     expect(await db.prisma.question.count()).toBe(questions.length);
@@ -39,7 +40,8 @@ describe("seedQuestionBank", () => {
     const summary = await seedQuestionBank(db.prisma);
 
     expect(summary.questionsCreated).toBe(0);
-    expect(summary.questionsUpdated).toBe(questions.length);
+    expect(summary.questionsUpdated).toBe(0);
+    expect(summary.questionsUnchanged).toBe(questions.length);
     expect(await db.prisma.question.count()).toBe(questions.length);
     expect(await db.prisma.company.count()).toBe(companies.length);
   });

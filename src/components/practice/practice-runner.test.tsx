@@ -15,9 +15,11 @@ function answer(id: string, position: number, title: string): PracticeAnswerView
     position,
     content: "",
     timeSpentSec: 0,
+    questionVersion: 1,
     evidence: null,
     question: {
       slug: id,
+      version: 1,
       title,
       prompt: `${title}: synthetic prompt.`,
       category: "SYSTEM_DESIGN",
