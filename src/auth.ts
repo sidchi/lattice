@@ -1,7 +1,8 @@
 import { getServerSession, type NextAuthOptions } from "next-auth";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 
+import { isAdminUser, parseAdminEmails } from "@/lib/admin/roles";
 import { buildAuthOptions } from "@/lib/auth/options";
 import { signInUrl } from "@/lib/auth/paths";
 import { createPrismaUserStore } from "@/lib/auth/prisma-user-store";
@@ -35,7 +36,9 @@ export function getAuthOptions(): NextAuthOptions | null {
     methods = { google: Boolean(config?.google), demo: Boolean(config?.demo) };
     cached = config
       ? buildAuthOptions(config, {
-          users: createPrismaUserStore(getPrisma()),
+          users: createPrismaUserStore(getPrisma(), {
+            adminEmails: parseAdminEmails(getServerEnv().ADMIN_EMAILS),
+          }),
           demo: createPrismaDemoAccounts(getPrisma()),
         })
       : null;
@@ -80,5 +83,16 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 export async function requireUser(returnTo: string): Promise<SessionUser> {
   const user = await getCurrentUser();
   if (!user) redirect(signInUrl(returnTo));
+  return user;
+}
+
+/**
+ * The current user if they hold the admin role, a redirect to sign-in if nobody is signed in,
+ * and a 404 for everyone else, so the admin area's existence is not confirmed to non-admins.
+ * The role is read from the database on every call (see src/lib/admin/roles.ts).
+ */
+export async function requireAdmin(returnTo: string): Promise<SessionUser> {
+  const user = await requireUser(returnTo);
+  if (!(await isAdminUser(getPrisma(), user.id))) notFound();
   return user;
 }

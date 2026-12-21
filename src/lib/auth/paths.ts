@@ -14,7 +14,7 @@ export const DEFAULT_AFTER_SIGN_IN = "/dashboard";
  * Path prefixes that require a signed-in user. Later roadmap items add their routes here
  * (and to the middleware matcher, which Next.js requires to be a static literal).
  */
-export const PROTECTED_PREFIXES = ["/dashboard", "/practice", "/history"] as const;
+export const PROTECTED_PREFIXES = ["/dashboard", "/practice", "/history", "/admin"] as const;
 
 /** True for a protected prefix itself or anything below it, but not `/dashboards`. */
 export function isProtectedPath(pathname: string): boolean {

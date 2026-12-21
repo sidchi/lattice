@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { parseAdminEmails } from "./admin/roles";
 import type { BucketPolicy } from "./feedback/token-bucket";
 import { MAX_QUESTIONS } from "./practice/limits";
 
@@ -36,6 +37,11 @@ const serverEnvSchema = z.object({
   DEMO_MODE: flag.optional(),
   /** Bearer token Vercel Cron sends to /api/cron/*. Unset means those endpoints refuse. */
   CRON_SECRET: z.string().min(16, "CRON_SECRET must be at least 16 characters").optional(),
+  /**
+   * Comma- or space-separated emails promoted to admin when they sign in (roadmap item 17).
+   * Bootstrap only: it never demotes; see src/lib/admin/roles.ts.
+   */
+  ADMIN_EMAILS: z.string().optional(),
   /** Set by Vercel on its build and runtime machines. */
   VERCEL: z.string().optional(),
   /** Answer feedback (roadmap item 6). Unset means the offline heuristic evaluator. */
@@ -101,6 +107,11 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
   }
   if (env.DEMO_MODE && !env.NEXTAUTH_SECRET) {
     issues.push("NEXTAUTH_SECRET is required when DEMO_MODE is on");
+  }
+  for (const email of parseAdminEmails(env.ADMIN_EMAILS)) {
+    if (!z.string().email().safeParse(email).success) {
+      issues.push(`ADMIN_EMAILS: "${email}" is not an email address`);
+    }
   }
   const remoteLlm = env.LLM_PROVIDER === "anthropic" || env.LLM_PROVIDER === "openai";
   if (remoteLlm && (!env.LLM_API_KEY || !env.LLM_MODEL)) {
