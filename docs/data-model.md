@@ -26,7 +26,8 @@ FeedbackBudget    Company 1──n QuestionCompany n──1 Question
 Rubric scores are rows rather than a JSON column so "weakest dimensions over time" is a
 `GROUP BY`, and the schema stays portable between SQLite and Postgres. Deleting a user
 cascades to their sessions, answers and feedback, and to their feedback budget, jobs and
-review cards.
+review cards. That cascade is the account deletion mechanism, and a test fails if a model
+that points at `User` lacks it ([Account data rights](account-data.md)).
 
 `User.role` is `USER` or `ADMIN` (see [Question authoring](question-authoring.md#admin-role)).
 

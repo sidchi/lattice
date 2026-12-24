@@ -210,6 +210,7 @@ discussing: what was chosen, what it costs, and what would change at larger scal
 | [Observability](docs/observability.md)               | JSON logs with request IDs, OpenTelemetry spans, latency and tokens stored  |
 | [Coding runner](docs/coding-runner.md)               | A Web Worker runner with a time limit, example tests, evidence for feedback |
 | [Question authoring](docs/question-authoring.md)     | Admin role, versioned questions that old answers keep, JSON import/export   |
+| [Account data rights](docs/account-data.md)          | Export everything stored about a user, cascading deletion, stale sessions   |
 | [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                           |
 
 ## Project layout

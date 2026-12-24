@@ -9,6 +9,15 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Account data rights**: `/account` ("Account & data" on the dashboard) lets a signed-in user
+  download everything stored about them as JSON (profile, sessions, answers with the question
+  as it was asked, feedback and scores, review cards) and delete their account with a typed
+  confirmation. Deletion is one transaction over `ON DELETE CASCADE`, tested through every
+  user-owned table on SQLite and Postgres, with a schema guard that fails when a new model
+  pointing at `User` does not cascade. `getCurrentUser()` now also checks the user row exists,
+  so a session cookie that outlives its account (another browser, a purged demo) reads as
+  signed out. No schema change ([design notes](docs/account-data.md)).
+
 - **Question authoring**: an admin role and `/admin/questions` to create and edit questions,
   with the same validation as the seed. Questions are versioned: an edit that changes what a
   candidate sees or is graded on archives the old version, and every answer is pinned to the

@@ -19,6 +19,10 @@ export const personas = {
   eve: { email: "eve@lattice.test", name: "Eve Example" },
   /** An admin: edits questions under /admin (promoted in e2e/prepare.ts). */
   root: { email: "root@lattice.test", name: "Root Example" },
+  /** Practices, then downloads their data (account data rights, roadmap item 18). */
+  fay: { email: "fay@lattice.test", name: "Fay Example" },
+  /** Deletes their own account; no other spec may use this persona. */
+  gus: { email: "gus@lattice.test", name: "Gus Example" },
   /** The README screenshot tour (`npm run screenshots`): several sessions of history. */
   sam: { email: "sam@lattice.test", name: "Sam Example" },
 } as const;
