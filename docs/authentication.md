@@ -19,7 +19,9 @@
   checking a session is a decrypt, not a query, and middleware stays Edge-compatible. The cost is
   revocation: signing out clears one browser, and a stolen cookie stays valid until it expires.
   If that matters later, switch to database sessions or add a per-user `tokenVersion` checked in
-  the `jwt` callback.
+  the `jwt` callback. One revocation _is_ handled: `getCurrentUser()` checks that the user row
+  still exists, so a cookie for a deleted account (see [Account data rights](account-data.md))
+  or a purged demo account reads as signed out.
 - **Two layers of protection.** `src/middleware.ts` redirects anonymous requests to `/signin`
   early (cheap, cookie-only). Pages call `requireUser()` from `src/auth.ts`, which is the actual
   authorization check, so a middleware bypass or a missing matcher entry can't expose data.
