@@ -67,6 +67,14 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   const session = await getServerSession(options);
   const user = session?.user;
   if (!user?.id) return null;
+  // The JWT outlives the account: after deletion (or a demo purge) another browser still holds
+  // a valid cookie. One primary-key lookup makes such a cookie read as signed out everywhere,
+  // instead of letting it reach writes that would fail on the missing user's foreign key.
+  const exists = await getPrisma().user.findUnique({
+    where: { id: user.id },
+    select: { id: true },
+  });
+  if (!exists) return null;
   return {
     id: user.id,
     email: user.email,

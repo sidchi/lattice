@@ -63,6 +63,10 @@ describe("DashboardPage", () => {
       "href",
       "/questions",
     );
+    expect(screen.getByRole("link", { name: "Account & data" })).toHaveAttribute(
+      "href",
+      "/account",
+    );
   });
 
   it("hides the progress snapshot until a session is completed", async () => {

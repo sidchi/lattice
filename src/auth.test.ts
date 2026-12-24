@@ -16,8 +16,14 @@ vi.mock(import("@/lib/admin/roles"), async (importOriginal) => ({
   isAdminUser: vi.fn(),
 }));
 vi.mock("next/server", () => ({ connection: vi.fn(async () => undefined) }));
-// Keep Prisma out of these tests: the store is never called without a real sign-in.
-vi.mock("@/lib/db", () => ({ getPrisma: vi.fn(() => ({})) }));
+// Keep Prisma out of these tests: the store is never called without a real sign-in. The only
+// query is the "does this user still exist" check in getCurrentUser, faked by `userExists`.
+const userExists = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/db", () => ({
+  getPrisma: vi.fn(() => ({
+    user: { findUnique: vi.fn(async () => ((await userExists()) ? { id: "found" } : null)) },
+  })),
+}));
 
 const configured = {
   NEXTAUTH_SECRET: "s".repeat(32),
@@ -37,6 +43,8 @@ async function loadAuth(env: Record<string, string> = configured) {
 describe("src/auth", () => {
   beforeEach(() => {
     vi.mocked(getServerSession).mockReset();
+    userExists.mockReset();
+    userExists.mockResolvedValue(true);
   });
 
   it("disables auth when Google OAuth is not configured", async () => {
@@ -65,6 +73,19 @@ describe("src/auth", () => {
       image: null,
       demoExpiresAt: null,
     });
+  });
+
+  it("treats a valid session for a deleted user as signed out", async () => {
+    const auth = await loadAuth();
+    userExists.mockResolvedValue(false);
+    vi.mocked(getServerSession).mockResolvedValue({
+      expires: "2099-01-01T00:00:00.000Z",
+      user: { id: "user_gone", email: "ada@example.com" },
+    });
+    expect(await auth.getCurrentUser()).toBeNull();
+    await expect(auth.requireUser("/account")).rejects.toThrow(
+      "NEXT_REDIRECT:/signin?callbackUrl=%2Faccount",
+    );
   });
 
   it("requireUser returns the user when signed in", async () => {

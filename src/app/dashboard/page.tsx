@@ -6,6 +6,7 @@ import { DemoBanner } from "@/components/auth/demo-banner";
 import { SignOutButton } from "@/components/auth/auth-buttons";
 import { ReviewQueue } from "@/components/review/review-queue";
 import { MAIN_CONTENT_ID } from "@/components/layout/skip-link";
+import { ACCOUNT_PATH } from "@/lib/account/paths";
 import { ADMIN_QUESTIONS_PATH } from "@/lib/admin/paths";
 import { isAdminUser } from "@/lib/admin/roles";
 import { getPrisma } from "@/lib/db";
@@ -42,7 +43,15 @@ export default async function DashboardPage() {
             {user.demoExpiresAt ? "Demo account" : `Signed in as ${user.email}`}
           </p>
         </div>
-        <SignOutButton />
+        <div className="flex items-center gap-3">
+          <Link
+            href={ACCOUNT_PATH}
+            className="text-muted text-sm underline-offset-4 hover:underline"
+          >
+            Account & data
+          </Link>
+          <SignOutButton />
+        </div>
       </header>
       <DemoBanner expiresAt={user.demoExpiresAt} />
       <div className="flex flex-wrap gap-3">
