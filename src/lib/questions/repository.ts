@@ -94,6 +94,22 @@ export async function listQuestions(
 }
 
 /**
+ * Everything the question bank page reads: one page of results and the facet counts, fetched
+ * together. The page and the query-budget tests (src/lib/perf/query-budgets.test.ts) both
+ * call this, so a query added here shows up in the budget.
+ */
+export async function loadQuestionBankPage(
+  prisma: PrismaClient,
+  filters: QuestionFilters,
+): Promise<{ result: QuestionPage; facets: QuestionFacets }> {
+  const [result, facets] = await Promise.all([
+    listQuestions(prisma, filters),
+    getQuestionFacets(prisma, filters),
+  ]);
+  return { result, facets };
+}
+
+/**
  * Counts for each filter option, the way faceted search usually works: each facet applies
  * every *other* active filter but not its own. With `category=coding` selected, the category
  * facet still shows how many system-design questions exist (so switching is informed),

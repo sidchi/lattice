@@ -34,6 +34,11 @@ export type ProgressOptions = {
   /** Only count feedback from this evaluator (plus empty-answer scores). */
   evaluator?: string;
   now?: Date;
+  /**
+   * Apply lazy session expiry first (default). A caller that reads several aggregates for one
+   * page finalizes once itself and passes `false`, so the check is not repeated per read.
+   */
+  finalizeExpired?: boolean;
 };
 
 export type ProgressSummary = {
@@ -84,9 +89,9 @@ function feedbackWhere(userId: string, evaluator?: string): Prisma.FeedbackWhere
 export async function getProgressSummary(
   prisma: PrismaClient,
   userId: string,
-  { evaluator, now = new Date() }: ProgressOptions = {},
+  { evaluator, now = new Date(), finalizeExpired = true }: ProgressOptions = {},
 ): Promise<ProgressSummary> {
-  await finalizeExpiredSessions(prisma, userId, { now });
+  if (finalizeExpired) await finalizeExpiredSessions(prisma, userId, { now });
 
   const [sessionsCompleted, timeSpent, scored, dimensions, evaluatorRows] = await Promise.all([
     prisma.practiceSession.count({ where: submittedBy(userId) }),
@@ -167,9 +172,10 @@ export async function listSessionHistory(
     page = 1,
     pageSize = HISTORY_PAGE_SIZE,
     now = new Date(),
-  }: { page?: number; pageSize?: number; now?: Date } = {},
+    finalizeExpired = true,
+  }: { page?: number; pageSize?: number; now?: Date; finalizeExpired?: boolean } = {},
 ): Promise<SessionHistoryPage> {
-  await finalizeExpiredSessions(prisma, userId, { now });
+  if (finalizeExpired) await finalizeExpiredSessions(prisma, userId, { now });
 
   const total = await prisma.practiceSession.count({ where: submittedBy(userId) });
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
