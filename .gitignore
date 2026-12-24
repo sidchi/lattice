@@ -52,3 +52,8 @@ next-env.d.ts
 /e2e/.state/
 /e2e/.results/
 /e2e/.report/
+
+# perf: Lighthouse database, session cookie and reports
+/perf/.state/
+/perf/.lighthouse/
+/.lighthouseci/
