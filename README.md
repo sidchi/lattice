@@ -178,6 +178,8 @@ To deploy, see [Production: Postgres on Vercel](docs/production.md).
 | `npm run e2e:prepare`      | Rebuild the E2E database (the suite runs it itself)                                       |
 | `npm run e2e:report`       | Open the last E2E HTML report                                                             |
 | `npm run screenshots`      | Regenerate `docs/screenshots` (after `npm run build`)                                     |
+| `npm run perf:bundle`      | Check gzipped first-load JS and CSS per route (after `npm run build`)                     |
+| `npm run perf:lighthouse`  | Lighthouse CI on six pages (after `npm run build`; [budgets](docs/performance.md))        |
 | `npm run eval:feedback`    | Measure an evaluator against the golden set ([calibration](docs/feedback-calibration.md)) |
 | `npm run db:migrate`       | Create a migration after editing the Prisma schema                                        |
 | `npm run db:deploy`        | Apply committed migrations                                                                |
@@ -211,6 +213,7 @@ discussing: what was chosen, what it costs, and what would change at larger scal
 | [Coding runner](docs/coding-runner.md)               | A Web Worker runner with a time limit, example tests, evidence for feedback |
 | [Question authoring](docs/question-authoring.md)     | Admin role, versioned questions that old answers keep, JSON import/export   |
 | [Account data rights](docs/account-data.md)          | Export everything stored about a user, cascading deletion, stale sessions   |
+| [Performance budgets](docs/performance.md)           | Bundle budget, query counts that cannot scale with data, Lighthouse CI      |
 | [Releasing](docs/releasing.md)                       | Versioning, changelog, tag-driven GitHub releases                           |
 
 ## Project layout
