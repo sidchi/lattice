@@ -14,7 +14,7 @@ import {
   questionsHref,
   requestedHref,
 } from "@/lib/questions/filters";
-import { getQuestionFacets, listQuestions } from "@/lib/questions/repository";
+import { loadQuestionBankPage } from "@/lib/questions/repository";
 import { site } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -33,10 +33,7 @@ export default async function QuestionsPage({
   const requested = parseQuestionFilters(params);
 
   const prisma = getPrisma();
-  const [result, facets] = await Promise.all([
-    listQuestions(prisma, requested),
-    getQuestionFacets(prisma, requested),
-  ]);
+  const { result, facets } = await loadQuestionBankPage(prisma, requested);
 
   // One URL per view: drop empty form fields and stray parameters, and clamp pages past
   // the end. redirect() throws, so nothing below runs for a non-canonical URL.

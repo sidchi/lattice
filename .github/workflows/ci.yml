@@ -49,6 +49,40 @@ jobs:
         run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+      - name: Bundle budget
+        # Gzipped first-load JS and CSS per route against perf/budgets.json; the table is
+        # published to the job summary. See docs/performance.md.
+        run: npm run perf:bundle | tee -a "$GITHUB_STEP_SUMMARY"
+
+  lighthouse:
+    name: Performance budgets (Lighthouse)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Lighthouse CI
+        # Builds a throwaway database with a signed-in user, starts `next start`, loads six
+        # pages three times each and asserts the medians (lighthouserc.cjs). Chrome is
+        # preinstalled on the runner image.
+        run: npm run perf:lighthouse
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: perf/.lighthouse
+          retention-days: 14
+          include-hidden-files: true
+          if-no-files-found: ignore
 
   postgres:
     # Production runs on Postgres. This job generates the Postgres client, applies the

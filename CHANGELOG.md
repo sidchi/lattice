@@ -9,6 +9,16 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Performance budgets**: three budgets that fail CI. A bundle check (`npm run perf:bundle`)
+  sums the gzipped first-load JavaScript and CSS of every route from the build manifest against
+  `perf/budgets.json`; query-count tests run the `/history` and `/questions` loaders over a
+  small and a large data set and assert the count is the same for both (an N+1 detector) and
+  within budget; Lighthouse CI (`npm run perf:lighthouse`) loads six pages three times on the
+  mobile profile, signed in and with a populated history where the page needs one, and asserts
+  scores and Core Web Vitals. Measured results are in the design notes. The history page now
+  sweeps expired sessions once per render instead of once per read, saving one to two queries
+  ([design notes](docs/performance.md)).
+
 - **Account data rights**: `/account` ("Account & data" on the dashboard) lets a signed-in user
   download everything stored about them as JSON (profile, sessions, answers with the question
   as it was asked, feedback and scores, review cards) and delete their account with a typed

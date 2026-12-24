@@ -10,7 +10,8 @@ import { getPrisma } from "@/lib/db";
 import { HEURISTIC_EVALUATOR_ID } from "@/lib/feedback/heuristic";
 import { MAX_SCORE } from "@/lib/feedback/rubric";
 import { CHART_MAX_POINTS } from "@/lib/history/chart";
-import { HISTORY_PATH, historyHref, parseHistoryParams } from "@/lib/history/paths";
+import { loadHistoryPage } from "@/lib/history/page-data";
+import { HISTORY_PATH, historyHref } from "@/lib/history/paths";
 import {
   formatDelta,
   formatScore,
@@ -19,7 +20,6 @@ import {
   WEAK_AREA_MIN_SAMPLES,
   type WeakArea,
 } from "@/lib/history/progress";
-import { getProgressSummary, listSessionHistory } from "@/lib/history/service";
 import { PRACTICE_PATH, practiceHref } from "@/lib/practice/paths";
 import { formatTimeSpent } from "@/lib/practice/timer";
 import { categoryLabel, questionsHref } from "@/lib/questions/filters";
@@ -86,14 +86,7 @@ export default async function HistoryPage({
   const prisma = getPrisma();
   const now = new Date();
 
-  // The evaluator filter is validated against the user's own evaluators, so the unfiltered
-  // summary is read first to learn them (cheap: it is the same handful of queries).
-  const unfiltered = await getProgressSummary(prisma, user.id, { now });
-  const { page, evaluator } = parseHistoryParams(query, unfiltered.evaluators);
-  const [summary, history] = await Promise.all([
-    evaluator ? getProgressSummary(prisma, user.id, { now, evaluator }) : unfiltered,
-    listSessionHistory(prisma, user.id, { page, now }),
-  ]);
+  const { summary, history, evaluator } = await loadHistoryPage(prisma, user.id, query, now);
 
   const header = (
     <header className="flex flex-col gap-2">

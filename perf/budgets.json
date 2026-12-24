@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "routes": { "default": 115000, "overrides": { "/dashboard": 120000, "/signin": 120000 } },
+    "css": 7000
+  },
+  "queries": { "history": 14, "historyFiltered": 22, "questionBank": 7 }
+}

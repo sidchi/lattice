@@ -33,7 +33,10 @@
     "db:seed": "prisma db seed",
     "db:reset": "prisma migrate reset",
     "db:studio": "prisma studio",
-    "db:sync-postgres": "tsx scripts/sync-postgres-schema.ts"
+    "db:sync-postgres": "tsx scripts/sync-postgres-schema.ts",
+    "perf:bundle": "tsx scripts/check-bundle-budget.ts",
+    "perf:lighthouse": "tsx scripts/lighthouse.ts",
+    "perf": "npm run perf:bundle && npm run perf:lighthouse"
   },
   "dependencies": {
     "@opentelemetry/api": "1.9.0",
@@ -52,6 +55,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@eslint/eslintrc": "3.3.7",
+    "@lhci/cli": "0.18.0",
     "@opentelemetry/context-async-hooks": "2.12.1",
     "@opentelemetry/sdk-trace-base": "2.12.1",
     "@playwright/test": "1.63.0",

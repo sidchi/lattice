@@ -217,6 +217,33 @@ describe("getProgressSummary", () => {
     expect(rows.find((row) => row.id === live.id)?.status).toBe("IN_PROGRESS");
   });
 
+  it("leaves expiry to the caller when asked not to finalize", async () => {
+    const question = await db.prisma.question.findUniqueOrThrow({
+      where: { slug: "two-sum" },
+      select: { id: true },
+    });
+    const { id } = await db.prisma.practiceSession.create({
+      data: {
+        userId,
+        timeLimitSec: 600,
+        startedAt: day(1),
+        answers: { create: [{ questionId: question.id, position: 0, timeSpentSec: 120 }] },
+      },
+      select: { id: true },
+    });
+
+    const skipped = { now: NOW, finalizeExpired: false };
+    expect((await getProgressSummary(db.prisma, userId, skipped)).sessionsCompleted).toBe(0);
+    expect((await listSessionHistory(db.prisma, userId, skipped)).total).toBe(0);
+    expect((await db.prisma.practiceSession.findUniqueOrThrow({ where: { id } })).status).toBe(
+      "IN_PROGRESS",
+    );
+
+    // Finalizing once up front (what the history page does) is what counts the session.
+    await getProgressSummary(db.prisma, userId, { now: NOW });
+    expect((await listSessionHistory(db.prisma, userId, skipped)).total).toBe(1);
+  });
+
   it("never includes another user's sessions", async () => {
     await submittedSession(day(1), [{ question: "two-sum", score: 1 }], { owner: otherUserId });
     const summary = await getProgressSummary(db.prisma, userId, { now: NOW });
