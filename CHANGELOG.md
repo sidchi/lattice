@@ -7,6 +7,16 @@ notes (see [Releasing](docs/releasing.md)).
 
 ## [Unreleased]
 
+### Security
+
+- **Prompt-injection resilience**: invisible characters (Unicode tag block, bidi controls,
+  zero-width space) are removed from the model's copy of an answer and its run output,
+  look-alike delimiters are defused, and the real delimiters carry a content-derived id.
+  Suspicious text adds a caution to the prompt and a `feedback.injection_signals` log line,
+  without changing any score. `npm run eval:injection` attacks golden answers, compares each
+  with a length-matched control, and gates CI on the offline heuristic
+  ([design notes](docs/prompt-injection.md)).
+
 ### Added
 
 - **Performance budgets**: three budgets that fail CI. A bundle check (`npm run perf:bundle`)
