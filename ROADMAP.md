@@ -28,3 +28,17 @@ operate. Numbering continues from v1 so every item keeps a unique number.
 - [x] 17. Question authoring: an admin role, create and edit questions with validation, question versions so past answers keep the prompt they were asked, JSON import/export
 - [x] 18. Account data rights: export all sessions, answers and feedback as JSON; self-service account deletion with cascade tests on both databases
 - [x] 19. Performance budgets: Lighthouse CI on key pages, a JavaScript bundle budget, query-count assertions for the history and question-bank pages, documented results
+
+## Phase 3
+
+Phase 2 made the feedback measurable and the service operable. Phase 3 takes the next questions a
+reviewer would ask: can a candidate game the grader, can a prompt change be shipped safely, and
+would you know it was unhealthy before a user told you.
+
+- [x] 20. Prompt-injection resilience: strip invisible text, unforgeable per-answer prompt fences, look-alike tag neutralizing, injection signals in telemetry, an attack suite measured against a length-matched control (`npm run eval:injection`) and a CI gate
+- [ ] 21. Prompt versioning and shadow evaluation: store the prompt and rubric version with each evaluation, run a candidate evaluator in shadow on a sampled share of jobs without showing its output, and an agreement report that decides promotion
+- [ ] 22. Security headers: nonce-based Content-Security-Policy, HSTS and related headers, a network-denied coding runner worker, E2E assertions of no CSP violations, documented threat model
+- [ ] 23. Service objectives: readiness checks, SLOs for feedback latency, queue age and failure rate computed from the job table, burn-rate alert rules and an incident runbook
+- [ ] 24. Load test on Postgres: k6 scenarios for browsing and feedback submission with a stub model of configurable latency, connection-pool sizing, documented throughput and p95/p99
+- [ ] 25. Data retention: a scheduled, dry-runnable purge of finished feedback jobs, expired demo data and abandoned sessions, with per-table policy and cascade tests on both databases
+- [ ] 26. Follow-up interviewer: after submission the evaluator asks up to two probing questions about the weakest dimension, answers are graded in context, with per-user budgets
