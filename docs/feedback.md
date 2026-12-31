@@ -52,9 +52,11 @@ answers after the response is sent, and the review page shows progress until the
   violation the model gets one repair turn that shows its own reply and the exact problem. The
   overall score is computed by Lattice, never by the model, so it is reproducible from the stored
   dimension scores.
-- **Prompt injection is contained, not ignored.** The answer is fenced in tags (tag-like text inside
-  it is neutralized) and the system prompt says to treat it as data. The worst a successful injection
-  can do is inflate the scores on the attacker's own answer, which only that user sees.
+- **Prompt injection is contained, not ignored.** Invisible characters are removed, the answer is
+  fenced in delimiters it cannot forge, and the system prompt says to treat it as data. The worst a
+  successful injection can do is inflate the scores on the attacker's own answer, which only that
+  user sees. [Prompt-injection resilience](prompt-injection.md) covers the layers and how they are
+  measured.
 - **Resilient transport.** Per-request timeout, bounded retries with jittered exponential backoff
   for 429/5xx and network errors (honoring `Retry-After`), no retries on 4xx or after the caller
   cancels, and an overall per-answer budget.

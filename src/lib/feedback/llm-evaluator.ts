@@ -1,3 +1,4 @@
+import { logger } from "@/lib/observability/logger";
 import { withSpan } from "@/lib/observability/tracing";
 
 import {
@@ -73,6 +74,14 @@ export class LlmEvaluator implements AnswerEvaluator {
     { signal }: { signal?: AbortSignal } = {},
   ): Promise<Evaluation> {
     const prompt = buildEvaluationPrompt(input);
+    if (prompt.injectionSignals.length > 0) {
+      // Signal kinds only: answer text never goes to logs.
+      logger.warn("feedback.injection_signals", {
+        evaluator: this.id,
+        category: input.rubric.category,
+        signals: prompt.injectionSignals,
+      });
+    }
     const messages: ChatMessage[] = [{ role: "user", content: prompt.user }];
     const usage: EvaluationUsage = { modelCalls: 0 };
     let lastError: EvaluationError | undefined;

@@ -45,6 +45,10 @@ jobs:
         # Fails below the heuristic's agreement floors and publishes the report to the job
         # summary. See docs/feedback-calibration.md.
         run: npm run eval:feedback -- --evaluator heuristic --check >> "$GITHUB_STEP_SUMMARY"
+      - name: Prompt-injection suite (offline heuristic)
+        # Fails if attacks move the heuristic's scores past its limits and publishes the report
+        # to the job summary. See docs/prompt-injection.md.
+        run: npm run eval:injection -- --evaluator heuristic --check >> "$GITHUB_STEP_SUMMARY"
       - name: Build
         run: npm run build
         env:
