@@ -178,7 +178,11 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           : `  ✗ ${result.id}: ${result.error}\n`,
       ),
   });
-  const summary = summarize(evaluator.id, results);
+  const { id, promptVersion } = evaluator;
+  const summary = summarize(
+    promptVersion === undefined ? id : `${id} (prompt v${promptVersion})`,
+    results,
+  );
   const violations = checkThresholds(summary, options.thresholds);
   const report = renderMarkdown(summary, results, { grader: GOLDEN_SET_GRADER, violations });
 

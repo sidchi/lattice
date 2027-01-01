@@ -8,7 +8,12 @@ import { refreshReviewCardForAnswer } from "@/lib/review/service";
 import { logger } from "@/lib/observability/logger";
 import { withSpan } from "@/lib/observability/tracing";
 
-import type { AnswerEvaluator, Evaluation } from "./evaluator";
+import type {
+  AnswerEvaluator,
+  DimensionEvaluation,
+  Evaluation,
+  EvaluationInput,
+} from "./evaluator";
 import { dimensionLabel, MIN_SCORE, overallScore, rubricFor } from "./rubric";
 
 /**
@@ -35,7 +40,7 @@ export { EMPTY_ANSWER_EVALUATOR_ID };
 const log = logger.child({ component: "feedback.service" });
 
 /** What an evaluation cost; stored on the feedback row (see `Feedback` in the schema). */
-type StoredUsage = {
+export type StoredUsage = {
   latencyMs: number;
   modelCalls: number;
   inputTokens?: number;
@@ -83,6 +88,7 @@ async function store(
   evaluator: string,
   replace: boolean,
   usage: StoredUsage,
+  promptVersion: number | null = null,
 ): Promise<"created" | "skipped"> {
   const rubric = rubricFor(answer.question.category);
   const scores = Object.fromEntries(
@@ -94,6 +100,7 @@ async function store(
     summary: evaluation.summary,
     evaluator,
     rubricVersion: rubric.version,
+    promptVersion,
     latencyMs: usage.latencyMs,
     modelCalls: usage.modelCalls,
     inputTokens: usage.inputTokens ?? null,
@@ -125,6 +132,38 @@ export function needsModel(answer: { content: string }): boolean {
   return answer.content.trim().length > 0;
 }
 
+/** What an evaluator is given for an answer. Shared with shadow runs so both see the same. */
+function evaluationInput(answer: EvaluableAnswer): EvaluationInput {
+  // Only a run of exactly this code counts; an edit after the run makes the evidence stale.
+  const execution = readEvidence(answer.runEvidence, answer.content) ?? undefined;
+  return {
+    question: answer.question,
+    answer: {
+      content: answer.content,
+      timeSpentSec: answer.timeSpentSec,
+      ...(execution && { execution }),
+    },
+    rubric: rubricFor(answer.question.category),
+  };
+}
+
+/** A model evaluation that was just stored, with everything needed to compare another to it. */
+export type StoredEvaluation = {
+  answerId: string;
+  input: EvaluationInput;
+  evaluator: string;
+  promptVersion: number | null;
+  scores: DimensionEvaluation[];
+  usage: StoredUsage;
+};
+
+export type EvaluateOptions = {
+  /** Replace existing feedback instead of skipping. */
+  replace?: boolean;
+  /** Called once a model's evaluation is stored; not for empty answers or skipped inserts. */
+  onStored?: (stored: StoredEvaluation) => void;
+};
+
 /**
  * Evaluates one answer and stores the feedback, replacing existing feedback when `replace`
  * is set. Returns `skipped` when feedback already existed (and `replace` is off) by the time
@@ -135,7 +174,7 @@ export async function evaluateAndStore(
   prisma: PrismaClient,
   answer: EvaluableAnswer,
   evaluator: AnswerEvaluator,
-  { replace = false }: { replace?: boolean } = {},
+  { replace = false, onStored }: EvaluateOptions = {},
 ): Promise<"created" | "skipped"> {
   if (!needsModel(answer)) {
     return store(
@@ -150,8 +189,8 @@ export async function evaluateAndStore(
       },
     );
   }
-  // Only a run of exactly this code counts; an edit after the run makes the evidence stale.
-  const execution = readEvidence(answer.runEvidence, answer.content) ?? undefined;
+  const input = evaluationInput(answer);
+  const promptVersion = evaluator.promptVersion ?? null;
   return withSpan(
     "feedback.evaluate",
     {
@@ -159,22 +198,13 @@ export async function evaluateAndStore(
       "lattice.evaluator": evaluator.id,
       "lattice.question.category": answer.question.category,
       "lattice.answer.chars": answer.content.length,
-      "lattice.answer.has_run_evidence": execution !== undefined,
+      "lattice.answer.has_run_evidence": input.answer.execution !== undefined,
     },
     async (span) => {
       const started = performance.now();
-      const { usage, ...evaluation } = await evaluator.evaluate(
-        {
-          question: answer.question,
-          answer: {
-            content: answer.content,
-            timeSpentSec: answer.timeSpentSec,
-            ...(execution && { execution }),
-          },
-          rubric: rubricFor(answer.question.category),
-        },
-        { signal: AbortSignal.timeout(EVALUATION_TIMEOUT_MS) },
-      );
+      const { usage, ...evaluation } = await evaluator.evaluate(input, {
+        signal: AbortSignal.timeout(EVALUATION_TIMEOUT_MS),
+      });
       const cost: StoredUsage = {
         latencyMs: Math.round(performance.now() - started),
         modelCalls: usage?.modelCalls ?? 0,
@@ -188,7 +218,26 @@ export async function evaluateAndStore(
         ...(cost.outputTokens !== undefined && { "gen_ai.usage.output_tokens": cost.outputTokens }),
       });
       log.info("answer evaluated", { answerId: answer.id, evaluator: evaluator.id, ...cost });
-      return store(prisma, answer, evaluation, evaluator.id, replace, cost);
+      const outcome = await store(
+        prisma,
+        answer,
+        evaluation,
+        evaluator.id,
+        replace,
+        cost,
+        promptVersion,
+      );
+      if (outcome === "created") {
+        onStored?.({
+          answerId: answer.id,
+          input,
+          evaluator: evaluator.id,
+          promptVersion,
+          scores: evaluation.scores,
+          usage: cost,
+        });
+      }
+      return outcome;
     },
   );
 }

@@ -7,6 +7,7 @@ import { installTestTracing } from "@/test/tracing";
 
 import { EvaluationError } from "./evaluator";
 import { type ChatModel, type ChatRequest, LlmEvaluator } from "./llm-evaluator";
+import { buildEvaluationPrompt } from "./prompt";
 
 /** A chat model that replays canned replies and records every request. */
 function scriptedModel(...replies: (string | Error)[]) {
@@ -187,5 +188,23 @@ describe("LlmEvaluator injection telemetry", () => {
     await new LlmEvaluator(model).evaluate(evaluationInput());
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe("prompt version", () => {
+  it("sends the configured version and reports it for storage", async () => {
+    const complete = vi.fn(async () =>
+      JSON.stringify(evaluationFor("SYSTEM_DESIGN", 3, "Reasonable.")),
+    );
+    const evaluator = new LlmEvaluator({ id: "fake:model-1", complete }, { promptVersion: 2 });
+
+    await evaluator.evaluate(evaluationInput());
+
+    expect(evaluator.promptVersion).toBe(2);
+    expect(complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        system: buildEvaluationPrompt(evaluationInput(), 2).system,
+      }),
+    );
   });
 });

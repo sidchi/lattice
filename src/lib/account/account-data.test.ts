@@ -23,6 +23,8 @@ const OWNED_THROUGH_SESSIONS = {
   Feedback: "exported",
   FeedbackScore: "exported",
   FeedbackJob: "excluded: operational queue state with operator-facing errors",
+  ShadowEvaluation: "excluded: unvalidated candidate scores, never shown or acted on per user",
+  ShadowScore: "excluded: rows of ShadowEvaluation",
 } as const;
 
 function parseModels(schema: string): Map<string, string[]> {
@@ -64,8 +66,17 @@ describe.each(["prisma/schema.prisma", "prisma/postgres/schema.prisma"])("%s", (
     expect(relationTo("Feedback", "Answer")[0]).toContain("onDelete: Cascade");
     expect(relationTo("FeedbackScore", "Feedback")[0]).toContain("onDelete: Cascade");
     expect(relationTo("FeedbackJob", "Answer")[0]).toContain("onDelete: Cascade");
+    expect(relationTo("ShadowEvaluation", "Answer")[0]).toContain("onDelete: Cascade");
+    expect(relationTo("ShadowScore", "ShadowEvaluation")[0]).toContain("onDelete: Cascade");
     expect(Object.keys(OWNED_THROUGH_SESSIONS).sort()).toEqual(
-      ["Answer", "Feedback", "FeedbackJob", "FeedbackScore"].sort(),
+      [
+        "Answer",
+        "Feedback",
+        "FeedbackJob",
+        "FeedbackScore",
+        "ShadowEvaluation",
+        "ShadowScore",
+      ].sort(),
     );
   });
 });

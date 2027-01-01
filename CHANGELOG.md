@@ -19,6 +19,10 @@ notes (see [Releasing](docs/releasing.md)).
 
 ### Added
 
+- **Prompt versioning and shadow evaluation**: each feedback records its prompt version; a
+  candidate prompt or model can grade a sampled share of answers unseen by users, and
+  `npm run eval:shadow` turns the comparison into a promote or hold verdict
+  ([design notes](docs/shadow-evaluation.md)).
 - **Performance budgets**: three budgets that fail CI. A bundle check (`npm run perf:bundle`)
   sums the gzipped first-load JavaScript and CSS of every route from the build manifest against
   `perf/budgets.json`; query-count tests run the `/history` and `/questions` loaders over a

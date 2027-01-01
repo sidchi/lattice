@@ -36,7 +36,7 @@ reviewer would ask: can a candidate game the grader, can a prompt change be ship
 would you know it was unhealthy before a user told you.
 
 - [x] 20. Prompt-injection resilience: strip invisible text, unforgeable per-answer prompt fences, look-alike tag neutralizing, injection signals in telemetry, an attack suite measured against a length-matched control (`npm run eval:injection`) and a CI gate
-- [ ] 21. Prompt versioning and shadow evaluation: store the prompt and rubric version with each evaluation, run a candidate evaluator in shadow on a sampled share of jobs without showing its output, and an agreement report that decides promotion
+- [x] 21. Prompt versioning and shadow evaluation: store the prompt and rubric version with each evaluation, run a candidate evaluator in shadow on a sampled share of jobs without showing its output, and an agreement report that decides promotion
 - [ ] 22. Security headers: nonce-based Content-Security-Policy, HSTS and related headers, a network-denied coding runner worker, E2E assertions of no CSP violations, documented threat model
 - [ ] 23. Service objectives: readiness checks, SLOs for feedback latency, queue age and failure rate computed from the job table, burn-rate alert rules and an incident runbook
 - [ ] 24. Load test on Postgres: k6 scenarios for browsing and feedback submission with a stub model of configurable latency, connection-pool sizing, documented throughput and p95/p99

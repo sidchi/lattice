@@ -60,3 +60,32 @@ describe("getEvaluatorFor", () => {
     expect(getEvaluatorFor({ demoExpiresAt: null }).id).toBe(createEvaluator(null).id);
   });
 });
+
+describe("getShadowFor", () => {
+  const configure = () => {
+    vi.resetModules();
+    vi.stubEnv("LLM_PROVIDER", "anthropic");
+    vi.stubEnv("LLM_API_KEY", "test-key");
+    vi.stubEnv("LLM_MODEL", "model-a");
+    vi.stubEnv("SHADOW_PROMPT_VERSION", "2");
+    vi.stubEnv("SHADOW_SAMPLE_RATE", "0.25");
+    return import("./factory");
+  };
+
+  it("builds the configured candidate for real users", async () => {
+    const { getShadowFor } = await configure();
+
+    const shadow = getShadowFor({ demoExpiresAt: null });
+
+    expect(shadow).toMatchObject({
+      sampleRate: 0.25,
+      evaluator: { id: "anthropic:model-a", promptVersion: 2 },
+    });
+  });
+
+  it("never shadows a demo account, which must not reach a paid model", async () => {
+    const { getShadowFor } = await configure();
+
+    expect(getShadowFor({ demoExpiresAt: new Date() })).toBeNull();
+  });
+});

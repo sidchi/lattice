@@ -1,7 +1,7 @@
 import { after } from "next/server";
 
 import { getPrisma } from "@/lib/db";
-import { getEvaluatorFor } from "@/lib/feedback/factory";
+import { getEvaluatorFor, getShadowFor } from "@/lib/feedback/factory";
 import { runFeedbackJobs } from "@/lib/feedback/worker";
 import { logger } from "@/lib/observability/logger";
 import { MAX_QUESTIONS } from "@/lib/practice/limits";
@@ -20,6 +20,7 @@ export function kickFeedbackWorker(sessionId: string): void {
       await runFeedbackJobs(getPrisma(), {
         sessionId,
         evaluatorFor: getEvaluatorFor,
+        shadowFor: getShadowFor,
         maxJobs: MAX_QUESTIONS,
       });
     } catch (error) {
