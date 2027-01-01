@@ -19,8 +19,9 @@ Google accounts and demo accounts.
 | `User`                                    | itself                  | Yes: email, name, picture URL, role, created, demo expiry                                           |
 | `PracticeSession`                         | `userId`                | Yes                                                                                                 |
 | `Answer`                                  | session                 | Yes, with the question **as it was asked** (see below) and the last in-browser test run             |
-| `Feedback`, `FeedbackScore`               | answer                  | Yes: scores per dimension, summary, evaluator, rubric version, latency and token counts             |
+| `Feedback`, `FeedbackScore`               | answer                  | Yes: scores per dimension, summary, evaluator, rubric and prompt version, latency and token counts  |
 | `ReviewCard`                              | `userId`                | Yes                                                                                                 |
+| `ShadowEvaluation`, `ShadowScore`         | answer                  | No: unvalidated scores from a candidate evaluator, never shown or acted on per user                 |
 | `FeedbackBudget`                          | `userId`                | No: a rate-limit bucket (a float and a timestamp), operational state rather than the user's content |
 | `FeedbackJob`                             | answer                  | No: queue state; `lastError` is operator-facing text that can quote provider errors                 |
 | `Question`, `Company`, `QuestionRevision` | nobody (shared content) | Only the questions the user was asked, inline. Never deleted with the account                       |

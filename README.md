@@ -182,6 +182,7 @@ To deploy, see [Production: Postgres on Vercel](docs/production.md).
 | `npm run perf:lighthouse`  | Lighthouse CI on six pages (after `npm run build`; [budgets](docs/performance.md))        |
 | `npm run eval:feedback`    | Measure an evaluator against the golden set ([calibration](docs/feedback-calibration.md)) |
 | `npm run eval:injection`   | Attack an evaluator and measure score lift ([injection](docs/prompt-injection.md))        |
+| `npm run eval:shadow`      | Decide whether a shadow candidate can be promoted ([shadow](docs/shadow-evaluation.md))   |
 | `npm run db:migrate`       | Create a migration after editing the Prisma schema                                        |
 | `npm run db:deploy`        | Apply committed migrations                                                                |
 | `npm run db:seed`          | Upsert the question bank                                                                  |
@@ -205,6 +206,7 @@ discussing: what was chosen, what it costs, and what would change at larger scal
 | [Answer feedback](docs/feedback.md)                  | Rubrics as data, provider adapters, untrusted model output, retries         |
 | [Feedback calibration](docs/feedback-calibration.md) | Hand-graded golden set, agreement metrics, a CI gate on the heuristic       |
 | [Prompt injection](docs/prompt-injection.md)         | Prompt hardening, attack suite, what is not protected                       |
+| [Shadow evaluation](docs/shadow-evaluation.md)       | Prompt versions, unseen candidate grading, promotion criteria               |
 | [History and progress](docs/history.md)              | Weak areas as a `GROUP BY`, comparing like with like, an honest chart       |
 | [Review queue](docs/review-queue.md)                 | SM-2 scheduling rebuilt by replaying history, a due queue on the dashboard  |
 | [Authentication](docs/authentication.md)             | NextAuth JWT sessions, two layers of protection, open-redirect guard        |
