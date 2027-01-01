@@ -41,6 +41,8 @@ export type ExportedFeedback = {
   summary: string;
   evaluator: string;
   rubricVersion: number;
+  /** `null` when no prompt was sent, or it was not recorded. */
+  promptVersion: number | null;
   createdAt: string;
   scores: { dimension: string; score: number; comment: string | null }[];
   /** What producing it cost; `null` fields were not recorded (older feedback, or offline evaluators). */
@@ -172,6 +174,7 @@ export async function exportAccountData(
                 summary: true,
                 evaluator: true,
                 rubricVersion: true,
+                promptVersion: true,
                 createdAt: true,
                 latencyMs: true,
                 modelCalls: true,
@@ -227,6 +230,7 @@ export async function exportAccountData(
                   summary: feedback.summary,
                   evaluator: feedback.evaluator,
                   rubricVersion: feedback.rubricVersion,
+                  promptVersion: feedback.promptVersion,
                   createdAt: iso(feedback.createdAt),
                   scores: feedback.scores,
                   usage: {

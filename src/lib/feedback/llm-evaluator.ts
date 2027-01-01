@@ -9,7 +9,12 @@ import {
   type EvaluationUsage,
 } from "./evaluator";
 import { parseEvaluationReply } from "./output";
-import { buildEvaluationPrompt, buildRepairMessage } from "./prompt";
+import {
+  buildEvaluationPrompt,
+  buildRepairMessage,
+  DEFAULT_PROMPT_VERSION,
+  type PromptVersion,
+} from "./prompt";
 
 /**
  * The narrowest possible view of a chat model: messages in, text out. Provider adapters
@@ -46,6 +51,8 @@ export type LlmEvaluatorOptions = {
   /** Total attempts including the first. A second attempt sends a repair message. */
   maxAttempts?: number;
   maxTokens?: number;
+  /** Which prompt to send (see PROMPT_VERSIONS). */
+  promptVersion?: PromptVersion;
 };
 
 /**
@@ -57,14 +64,20 @@ export type LlmEvaluatorOptions = {
  */
 export class LlmEvaluator implements AnswerEvaluator {
   readonly id: string;
+  readonly promptVersion: PromptVersion;
   private readonly maxAttempts: number;
   private readonly maxTokens: number;
 
   constructor(
     private readonly model: ChatModel,
-    { maxAttempts = 2, maxTokens = 1_200 }: LlmEvaluatorOptions = {},
+    {
+      maxAttempts = 2,
+      maxTokens = 1_200,
+      promptVersion = DEFAULT_PROMPT_VERSION,
+    }: LlmEvaluatorOptions = {},
   ) {
     this.id = model.id;
+    this.promptVersion = promptVersion;
     this.maxAttempts = Math.max(1, maxAttempts);
     this.maxTokens = maxTokens;
   }
@@ -73,7 +86,7 @@ export class LlmEvaluator implements AnswerEvaluator {
     input: EvaluationInput,
     { signal }: { signal?: AbortSignal } = {},
   ): Promise<Evaluation> {
-    const prompt = buildEvaluationPrompt(input);
+    const prompt = buildEvaluationPrompt(input, this.promptVersion);
     if (prompt.injectionSignals.length > 0) {
       // Signal kinds only: answer text never goes to logs.
       logger.warn("feedback.injection_signals", {

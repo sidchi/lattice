@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { parseAdminEmails } from "./admin/roles";
+import { DEFAULT_PROMPT_VERSION, PROMPT_VERSIONS, type PromptVersion } from "./feedback/prompt";
 import type { BucketPolicy } from "./feedback/token-bucket";
 import { MAX_QUESTIONS } from "./practice/limits";
 
@@ -22,6 +23,15 @@ import {
 const flag = z
   .enum(["true", "false", "1", "0"], { message: 'must be "true" or "false"' })
   .transform((value) => value === "true" || value === "1");
+
+const promptVersion = z.coerce
+  .number()
+  .refine(
+    (value): value is PromptVersion => (PROMPT_VERSIONS as readonly number[]).includes(value),
+    {
+      message: `must be one of ${PROMPT_VERSIONS.join(", ")}`,
+    },
+  );
 
 const serverEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -50,6 +60,14 @@ const serverEnvSchema = z.object({
   LLM_MODEL: z.string().min(1).optional(),
   /** Overrides the provider's API base URL (gateways, OpenAI-compatible servers). */
   LLM_BASE_URL: z.string().url().optional(),
+  /** The live prompt version; promoting a shadow candidate means changing this. */
+  LLM_PROMPT_VERSION: promptVersion.optional(),
+  /** Shadow evaluation (roadmap item 21): share of stored evaluations repeated, 0 to 1. */
+  SHADOW_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
+  /** The candidate's prompt version; defaults to the live one. */
+  SHADOW_PROMPT_VERSION: promptVersion.optional(),
+  /** The candidate's model on the same provider; defaults to the live one. */
+  SHADOW_LLM_MODEL: z.string().min(1).optional(),
   /**
    * Per-user feedback budget (roadmap item 12): the burst size, in answer evaluations. At
    * least a full session, or a session could never get feedback in one request.
@@ -126,8 +144,28 @@ export function parseServerEnv(source: Record<string, string | undefined>): Serv
       'LLM_API_KEY, LLM_MODEL and LLM_BASE_URL need LLM_PROVIDER "anthropic" or "openai"',
     );
   }
+  issues.push(...shadowIssues(env, remoteLlm));
   if (issues.length > 0) throw new EnvValidationError(issues);
   return env;
+}
+
+function shadowIssues(env: z.infer<typeof serverEnvSchema>, remoteLlm: boolean): string[] {
+  const { LLM_PROMPT_VERSION, SHADOW_SAMPLE_RATE, SHADOW_PROMPT_VERSION, SHADOW_LLM_MODEL } = env;
+  const candidate = SHADOW_PROMPT_VERSION !== undefined || SHADOW_LLM_MODEL !== undefined;
+  const any = candidate || SHADOW_SAMPLE_RATE !== undefined || LLM_PROMPT_VERSION !== undefined;
+  if (!remoteLlm) {
+    return any ? ['LLM_PROMPT_VERSION and SHADOW_* need LLM_PROVIDER "anthropic" or "openai"'] : [];
+  }
+  if (candidate && SHADOW_SAMPLE_RATE === undefined) {
+    return ["SHADOW_SAMPLE_RATE is required with a shadow candidate (0 turns it off)"];
+  }
+  const live = LLM_PROMPT_VERSION ?? DEFAULT_PROMPT_VERSION;
+  const differs =
+    (SHADOW_PROMPT_VERSION ?? live) !== live ||
+    (SHADOW_LLM_MODEL ?? env.LLM_MODEL) !== env.LLM_MODEL;
+  return SHADOW_SAMPLE_RATE && !differs
+    ? ["SHADOW_SAMPLE_RATE needs a SHADOW_PROMPT_VERSION or SHADOW_LLM_MODEL unlike the live one"]
+    : [];
 }
 
 function databaseIssues(env: z.infer<typeof serverEnvSchema>): string[] {
@@ -190,6 +228,7 @@ export type LlmConfig = {
   apiKey: string;
   model: string;
   baseUrl?: string;
+  promptVersion?: PromptVersion;
 };
 
 export function getLlmConfig(env: ServerEnv): LlmConfig | null {
@@ -202,6 +241,23 @@ export function getLlmConfig(env: ServerEnv): LlmConfig | null {
     apiKey: LLM_API_KEY,
     model: LLM_MODEL,
     ...(LLM_BASE_URL && { baseUrl: LLM_BASE_URL }),
+    ...(env.LLM_PROMPT_VERSION && { promptVersion: env.LLM_PROMPT_VERSION }),
+  };
+}
+
+export type ShadowConfig = { llm: LlmConfig; sampleRate: number };
+
+/** The shadow candidate, or `null` when shadowing is off. */
+export function getShadowConfig(env: ServerEnv): ShadowConfig | null {
+  const live = getLlmConfig(env);
+  if (!live || !env.SHADOW_SAMPLE_RATE) return null;
+  return {
+    sampleRate: env.SHADOW_SAMPLE_RATE,
+    llm: {
+      ...live,
+      ...(env.SHADOW_LLM_MODEL && { model: env.SHADOW_LLM_MODEL }),
+      ...(env.SHADOW_PROMPT_VERSION && { promptVersion: env.SHADOW_PROMPT_VERSION }),
+    },
   };
 }
 

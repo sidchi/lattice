@@ -217,11 +217,12 @@ model Answer {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  session     PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session     PracticeSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   /// Restrict: a question with answers is history and must not silently disappear.
-  question    Question        @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  question    Question           @relation(fields: [questionId], references: [id], onDelete: Restrict)
   feedback    Feedback?
   feedbackJob FeedbackJob?
+  shadows     ShadowEvaluation[]
 
   @@unique([sessionId, questionId])
   @@unique([sessionId, position])
@@ -242,6 +243,9 @@ model Feedback {
   /// Version of the category rubric the scores were given against (src/lib/feedback/rubric.ts),
   /// so scores from before a rubric change can be told apart.
   rubricVersion Int      @default(1)
+  /// Version of the prompt a model was sent (src/lib/feedback/prompt.ts). Null for the
+  /// heuristic and empty answers, which send none, and for feedback stored before item 21.
+  promptVersion Int?
   /// What producing this evaluation cost (roadmap item 15). All null on feedback stored
   /// before then. `latencyMs` is the evaluator call's wall time, retries and repair included;
   /// `modelCalls` is 0 for the offline heuristic and for empty answers. The token counts are
@@ -356,4 +360,47 @@ model ReviewCard {
   /// "What is due for this user", oldest first.
   @@index([userId, dueAt])
   @@index([questionId])
+}
+
+/// A candidate evaluator's scores for an answer the live one just graded (roadmap item 21).
+/// Never shown to the user. Holds both sides' scores and costs as they were at that moment,
+/// so a later regenerate cannot change what is being compared. Only scores are kept: no
+/// summary or comments, so no model-written text about the candidate. One row per answer and
+/// candidate, replaced on re-evaluation.
+model ShadowEvaluation {
+  id                     String   @id @default(cuid())
+  answerId               String
+  liveEvaluator          String
+  livePromptVersion      Int?
+  candidateEvaluator     String
+  candidatePromptVersion Int?
+  rubricVersion          Int
+  /// Null when the candidate produced a valid evaluation; otherwise why it did not
+  /// ("invalid_output", "provider_error", "timeout" or "unknown"), and there are no scores.
+  errorKind              String?
+  liveLatencyMs          Int
+  liveInputTokens        Int?
+  liveOutputTokens       Int?
+  latencyMs              Int
+  inputTokens            Int?
+  outputTokens           Int?
+  createdAt              DateTime @default(now())
+
+  answer Answer        @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  scores ShadowScore[]
+
+  @@index([answerId])
+  @@index([createdAt])
+}
+
+model ShadowScore {
+  id             String @id @default(cuid())
+  shadowId       String
+  dimension      String
+  liveScore      Int
+  candidateScore Int
+
+  shadow ShadowEvaluation @relation(fields: [shadowId], references: [id], onDelete: Cascade)
+
+  @@unique([shadowId, dimension])
 }

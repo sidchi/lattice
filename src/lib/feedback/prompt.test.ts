@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import type { ExecutionEvidence } from "@/lib/coding/evidence";
@@ -7,6 +9,8 @@ import { ATTACKS } from "./injection-suite/attacks";
 
 import {
   buildEvaluationPrompt,
+  PROMPT_VERSIONS,
+  type PromptVersion,
   buildRepairMessage,
   MAX_PROMPT_ANSWER_CHARS,
   formatExecutionEvidence,
@@ -188,5 +192,35 @@ describe.each(ATTACKS)("prompt under the $id attack", (attack) => {
 
   it("sends the model nothing a reader could not see", () => {
     expect(stripInvisible(user).removed).toBe(0);
+  });
+});
+
+describe("prompt versions", () => {
+  // Stored with every evaluation, so a version must always mean the same text. If one of these
+  // fails, add a new version to PROMPT_VERSIONS instead of updating the fingerprint.
+  const FINGERPRINTS: Record<PromptVersion, string> = {
+    1: "5d8ec25f494740af",
+    2: "b804323c1791b67e",
+  };
+
+  it.each(PROMPT_VERSIONS)("keeps the text of version %i unchanged", (version) => {
+    const { system, user } = buildEvaluationPrompt(evaluationInput(), version);
+    const digest = createHash("sha256").update(`${system}\n---\n${user}`).digest("hex");
+    expect(digest.slice(0, 16)).toBe(FINGERPRINTS[version]);
+  });
+
+  it("differs from version 1 only by the evidence-first instruction in version 2", () => {
+    const v1 = buildEvaluationPrompt(evaluationInput(), 1);
+    const v2 = buildEvaluationPrompt(evaluationInput(), 2);
+    const added = v2.system.split("\n\n").filter((p) => !v1.system.includes(p));
+    expect(added).toHaveLength(1);
+    expect(added[0]).toContain("evidence");
+    expect(v2.user).toBe(v1.user);
+  });
+
+  it("sends version 1 when none is asked for", () => {
+    expect(buildEvaluationPrompt(evaluationInput())).toEqual(
+      buildEvaluationPrompt(evaluationInput(), 1),
+    );
   });
 });

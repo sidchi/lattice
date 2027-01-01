@@ -6,6 +6,7 @@ import {
   getAuthConfig,
   getFeedbackBudgetPolicy,
   getLlmConfig,
+  getShadowConfig,
   parseServerEnv,
 } from "./env";
 
@@ -250,5 +251,45 @@ describe("ADMIN_EMAILS", () => {
     expect(() => parseServerEnv({ ADMIN_EMAILS: "ada@example.com, not-an-email" })).toThrow(
       /ADMIN_EMAILS: "not-an-email" is not an email address/,
     );
+  });
+});
+
+describe("shadow evaluation settings", () => {
+  const live = { LLM_PROVIDER: "anthropic", LLM_API_KEY: "test-key", LLM_MODEL: "model-a" };
+  const shadowOf = (extra: Record<string, string>) =>
+    getShadowConfig(parseServerEnv({ ...live, ...extra }));
+
+  it("is off by default, and with a sample rate of 0", () => {
+    expect(shadowOf({})).toBeNull();
+    expect(shadowOf({ SHADOW_PROMPT_VERSION: "2", SHADOW_SAMPLE_RATE: "0" })).toBeNull();
+  });
+
+  it("builds the candidate from the live settings plus what differs", () => {
+    expect(shadowOf({ SHADOW_PROMPT_VERSION: "2", SHADOW_SAMPLE_RATE: "0.1" })).toEqual({
+      sampleRate: 0.1,
+      llm: { provider: "anthropic", apiKey: "test-key", model: "model-a", promptVersion: 2 },
+    });
+    expect(shadowOf({ SHADOW_LLM_MODEL: "model-b", SHADOW_SAMPLE_RATE: "1" })?.llm.model).toBe(
+      "model-b",
+    );
+  });
+
+  it("promotes a prompt version through LLM_PROMPT_VERSION", () => {
+    const env = parseServerEnv({ ...live, LLM_PROMPT_VERSION: "2" });
+    expect(getLlmConfig(env)?.promptVersion).toBe(2);
+  });
+
+  it.each([
+    [{ SHADOW_PROMPT_VERSION: "2" }, /SHADOW_SAMPLE_RATE is required/],
+    [{ SHADOW_SAMPLE_RATE: "0.5" }, /unlike the live one/],
+    [{ SHADOW_SAMPLE_RATE: "0.5", SHADOW_LLM_MODEL: "model-a" }, /unlike the live one/],
+    [{ SHADOW_SAMPLE_RATE: "1.5", SHADOW_PROMPT_VERSION: "2" }, /SHADOW_SAMPLE_RATE/],
+    [{ LLM_PROMPT_VERSION: "9" }, /must be one of 1, 2/],
+  ])("rejects %j", (extra, message) => {
+    expect(() => shadowOf(extra as Record<string, string>)).toThrow(message);
+  });
+
+  it("needs a model-backed live evaluator", () => {
+    expect(() => parseServerEnv({ SHADOW_SAMPLE_RATE: "0.5" })).toThrow(/need LLM_PROVIDER/);
   });
 });

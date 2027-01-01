@@ -3,7 +3,7 @@ import { after } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getPrisma } from "@/lib/db";
-import { getEvaluatorFor } from "@/lib/feedback/factory";
+import { getEvaluatorFor, getShadowFor } from "@/lib/feedback/factory";
 import { runFeedbackJobs } from "@/lib/feedback/worker";
 import { MAX_QUESTIONS } from "@/lib/practice/limits";
 
@@ -39,6 +39,7 @@ describe("kickFeedbackWorker", () => {
     expect(runFeedbackJobs).toHaveBeenCalledExactlyOnceWith("prisma", {
       sessionId: "session-1",
       evaluatorFor: getEvaluatorFor,
+      shadowFor: getShadowFor,
       maxJobs: MAX_QUESTIONS,
     });
     expect(getPrisma).toHaveBeenCalled();

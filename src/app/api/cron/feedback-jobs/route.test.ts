@@ -12,7 +12,7 @@ vi.mock(import("@/lib/db"), async (importOriginal) => ({
   ...(await importOriginal()),
   getPrisma: vi.fn(),
 }));
-vi.mock("@/lib/feedback/factory", () => ({ getEvaluatorFor: vi.fn() }));
+vi.mock("@/lib/feedback/factory", () => ({ getEvaluatorFor: vi.fn(), getShadowFor: vi.fn() }));
 
 const secret = "c".repeat(32);
 let db: TestDatabase;

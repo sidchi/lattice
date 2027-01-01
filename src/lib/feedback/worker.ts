@@ -8,7 +8,8 @@ import { logger } from "@/lib/observability/logger";
 import { withSpan } from "@/lib/observability/tracing";
 
 import type { AnswerEvaluator } from "./evaluator";
-import { EVALUATION_TIMEOUT_MS, evaluateAndStore } from "./service";
+import { EVALUATION_TIMEOUT_MS, evaluateAndStore, type StoredEvaluation } from "./service";
+import { isSampled, runShadowEvaluation, type Shadow } from "./shadow";
 
 /**
  * Asynchronous feedback, worker side (roadmap item 13): claim due jobs, evaluate, and record
@@ -27,6 +28,9 @@ import { EVALUATION_TIMEOUT_MS, evaluateAndStore } from "./service";
  * - **Fail:** back to `QUEUED` with a backoff delay in `runAt`, or `DEAD` (dead-lettered) once
  *   {@link MAX_ATTEMPTS} attempts have failed. Dead jobs keep `lastError` for operators;
  *   users see a generic message and can ask again, which starts a fresh job.
+ * - **Shadow:** sampled evaluations are then repeated with a candidate evaluator (see
+ *   ./shadow.ts). Those run after every live job of the run has settled, so a candidate can
+ *   neither delay a user's feedback within the run nor fail their job.
  */
 
 const log = logger.child({ component: "feedback.worker" });
@@ -61,6 +65,8 @@ export function retryDelayMs(failedAttempts: number, random: () => number = Math
 export type WorkerOptions = {
   /** Picks the evaluator for the answer's owner (demo accounts never reach a paid model). */
   evaluatorFor: (user: { demoExpiresAt: Date | null }) => AnswerEvaluator;
+  /** The candidate to shadow for this answer's owner, if any. */
+  shadowFor?: (user: { demoExpiresAt: Date | null }) => Shadow | null;
   /** Only run this session's jobs (the on-demand run after a request). */
   sessionId?: string;
   /** Most jobs to claim in this run. */
@@ -191,13 +197,17 @@ function processJob(
   );
 }
 
-type JobContext = Required<Pick<WorkerOptions, "evaluatorFor" | "workerId" | "clock" | "random">>;
+type JobContext = Required<Pick<WorkerOptions, "evaluatorFor" | "workerId" | "clock" | "random">> &
+  Pick<WorkerOptions, "shadowFor"> & {
+    /** Shadow runs owed by this run, started once the live jobs are done. */
+    shadowRuns: (() => Promise<void>)[];
+  };
 type JobOutcome = "succeeded" | "retried" | "dead" | "lost";
 
 async function runJob(
   prisma: PrismaClient,
   job: ClaimedJob,
-  { evaluatorFor, workerId, clock, random }: JobContext,
+  { evaluatorFor, shadowFor, shadowRuns, workerId, clock, random }: JobContext,
 ): Promise<JobOutcome> {
   const found = await prisma.answer.findUnique({
     where: { id: job.answerId },
@@ -218,15 +228,23 @@ async function runJob(
   const [answer] = await pinQuestions(prisma, [found]);
   if (!answer) return "lost";
 
+  let stored: StoredEvaluation | undefined;
   try {
     await evaluateAndStore(prisma, answer, evaluatorFor(answer.session.user), {
       replace: job.regenerate,
+      onStored: (evaluation) => (stored = evaluation),
     });
     const settled = await settle(prisma, job, workerId, {
       status: FeedbackJobStatus.SUCCEEDED,
       finishedAt: clock(),
     });
-    return settled ? "succeeded" : "lost";
+    if (!settled) return "lost";
+    const shadow = shadowFor?.(answer.session.user);
+    const live = stored;
+    if (shadow && live && isSampled(live.answerId, shadow)) {
+      shadowRuns.push(() => runShadowEvaluation(prisma, live, shadow));
+    }
+    return "succeeded";
   } catch (error) {
     const now = clock();
     const dead = job.attempts >= MAX_ATTEMPTS;
@@ -264,6 +282,7 @@ export async function runFeedbackJobs(
   prisma: PrismaClient,
   {
     evaluatorFor,
+    shadowFor,
     sessionId,
     maxJobs = 25,
     concurrency = 3,
@@ -280,7 +299,8 @@ export async function runFeedbackJobs(
     retried: 0,
     dead: await buryAbandoned(prisma, clock(), sessionId),
   };
-  const context = { evaluatorFor, workerId, clock, random };
+  const shadowRuns: JobContext["shadowRuns"] = [];
+  const context = { evaluatorFor, shadowFor, shadowRuns, workerId, clock, random };
 
   while (summary.claimed < maxJobs && clock().getTime() - started < timeBudgetMs) {
     const now = clock();
@@ -300,6 +320,9 @@ export async function runFeedbackJobs(
 
     const outcomes = await Promise.all(claimed.map((job) => processJob(prisma, job, context)));
     for (const outcome of outcomes) if (outcome !== "lost") summary[outcome] += 1;
+  }
+  for (let next = 0; next < shadowRuns.length; next += concurrency) {
+    await Promise.all(shadowRuns.slice(next, next + concurrency).map((run) => run()));
   }
   return summary;
 }

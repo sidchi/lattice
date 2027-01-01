@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedCronRequest } from "@/lib/cron/auth";
 import { getPrisma } from "@/lib/db";
 import { getServerEnv } from "@/lib/env";
-import { getEvaluatorFor } from "@/lib/feedback/factory";
+import { getEvaluatorFor, getShadowFor } from "@/lib/feedback/factory";
 import { runFeedbackJobs } from "@/lib/feedback/worker";
 import { observeRoute } from "@/lib/observability/http";
 import { logger } from "@/lib/observability/logger";
@@ -23,7 +23,10 @@ export const GET = observeRoute("/api/cron/feedback-jobs", async (req: Request) 
   if (!isAuthorizedCronRequest(req.headers.get("authorization"), getServerEnv().CRON_SECRET)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const summary = await runFeedbackJobs(getPrisma(), { evaluatorFor: getEvaluatorFor });
+  const summary = await runFeedbackJobs(getPrisma(), {
+    evaluatorFor: getEvaluatorFor,
+    shadowFor: getShadowFor,
+  });
   logger.child({ component: "cron" }).info("feedback sweep finished", { ...summary });
   return NextResponse.json(summary, { headers: { "Cache-Control": "no-store" } });
 });

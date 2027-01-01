@@ -14,6 +14,8 @@ import type { Rubric } from "./rubric";
 export interface AnswerEvaluator {
   /** Stored with the feedback (e.g. "anthropic:claude-sonnet-4-5" or "heuristic-v1"). */
   readonly id: string;
+  /** The prompt version a model-backed evaluator sends; absent when there is no prompt. */
+  readonly promptVersion?: number;
   evaluate(input: EvaluationInput, options?: { signal?: AbortSignal }): Promise<Evaluation>;
 }
 
